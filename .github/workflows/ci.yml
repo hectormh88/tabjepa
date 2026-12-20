@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  lint-and-build:
+    name: Lint (ruff) & Build Wheel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Lint with ruff
+        run: uvx ruff check src tests examples benchmarks
+
+      - name: Build sdist and wheel
+        run: uv build
+
+      - name: Verify wheel metadata & import (CPU)
+        run: |
+          uv venv --python 3.12 .ci-build-venv
+          uv pip install --python .ci-build-venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu
+          uv pip install --python .ci-build-venv/bin/python dist/*.whl
+          .ci-build-venv/bin/python -c "import tabjepa; print('tabjepa', tabjepa.__version__, tabjepa.__all__)"
+
+  test-cpu:
+    name: Pytest (CPU, Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Create venv (Python ${{ matrix.python-version }})
+        run: |
+          uv python install ${{ matrix.python-version }}
+          uv venv --python ${{ matrix.python-version }} .venv
+
+      - name: Install CPU PyTorch & tabjepa[dev]
+        run: |
+          uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu
+          uv pip install --python .venv/bin/python --no-deps -e .
+          uv pip install --python .venv/bin/python numpy scipy scikit-learn pandas xgboost pytest
+
+      - name: Run unit tests on CPU
+        run: .venv/bin/pytest -v

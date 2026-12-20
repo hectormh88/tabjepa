@@ -7,10 +7,11 @@ dist/
 build/
 .eggs/
 
-# Virtual environments
+# Virtual environments & local lockfiles
 .venv/
 venv/
 env/
+uv.lock
 
 # Testing & tooling
 .pytest_cache/

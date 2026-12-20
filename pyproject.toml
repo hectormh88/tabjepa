@@ -44,6 +44,7 @@ xgb = ["xgboost>=2.0.0"]
 all = ["pandas>=2.0.0", "xgboost>=2.0.0"]
 dev = [
     "pytest>=8.0.0",
+    "ruff>=0.8.0",
     "pandas>=2.0.0",
     "xgboost>=2.0.0",
 ]
@@ -54,9 +55,22 @@ bench = [
     "matplotlib>=3.8.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/hectormh88/tabjepa"
+Repository = "https://github.com/hectormh88/tabjepa"
+Issues = "https://github.com/hectormh88/tabjepa/issues"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/tabjepa"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra -q"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+ignore = ["E501"]

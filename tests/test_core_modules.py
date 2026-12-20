@@ -78,6 +78,12 @@ def test_encoder_predictor_and_sadl_gradients():
     assert z_full.shape == (B, D + 1, d_model)
     assert h_full.shape == (B, D + 1, d_model)
 
+    m_enc = torch.tensor([[0, 1, 2, 3]]).expand(B, -1)
+    m_prd = torch.tensor([[4, 5, 8]]).expand(B, -1)
+    z_hid, z_vis = pred.forward_all(enc(x, masks=[m_enc]), [m_enc], [m_prd])
+    assert z_hid.shape == (B, 3, d_model)
+    assert z_vis.shape == (B, 4, d_model)
+
     sadl = SADLRegularizer(demand_weight=0.2, supply_weight=0.05, num_proj=32)
     out = sadl(h_full, z_full)
     assert torch.isfinite(out["loss"])

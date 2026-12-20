@@ -2,6 +2,7 @@
 
 **Self-supervised Tabular Joint-Embedding Predictive Architecture (`T-JEPA + SADL`) with an XGBoost / scikit-learn API — plus native capabilities gradient-boosted trees cannot offer.**
 
+[![CI](https://github.com/hectormh88/tabjepa/actions/workflows/ci.yml/badge.svg)](https://github.com/hectormh88/tabjepa/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](pyproject.toml)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.4%2B-ee4c2c.svg)](https://pytorch.org)

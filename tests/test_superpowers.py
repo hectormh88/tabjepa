@@ -23,7 +23,7 @@ def test_all_four_superpowers_end_to_end():
     X, y = _make_correlated_manifold(n=520, d=12, seed=7)
     X_lab, y_lab = X[:120], y[:120]
     X_unlab = X[120:420]  # 300 unlabeled rows!
-    X_test, y_test = X[420:], y[420:]
+    X_test = X[420:]
 
     # 1) Semi-supervised fit with X_unlabeled
     clf = TabJEPAClassifier(
