@@ -50,7 +50,17 @@ def main() -> None:
         f"{roc_auc_score(y_ood, np.concatenate([s_clean, s_corrupt])):.4f}"
     )
 
-    # 4) Self-sparsifying S²-JEPA embeddings & exact nearest-neighbor search
+    # 4) Calibrated uncertainty & Split Conformal prediction sets (90% coverage guarantee)
+    unc = model.predict_uncertainty(X_test)
+    pred_sets = model.predict_set(X_test, alpha=0.10)
+    cov = float(np.mean([yt in ps for yt, ps in zip(y_test, pred_sets)]))
+    avg_sz = float(np.mean([len(ps) for ps in pred_sets]))
+    print(
+        f"[Calibrated Uncertainty & Conformal 90%] T={model.temperature_:.3f} | "
+        f"mean_std={unc.mean():.4f} | coverage={cov * 100:.1f}% (avg set size={avg_sz:.2f})"
+    )
+
+    # 5) Self-sparsifying S²-JEPA embeddings & exact nearest-neighbor search
     model.fit_sparse_index(X[:2400], target_sparsity=0.90)
     S_csr = model.encode(X_test, sparse=True, as_csr=True)
     sparsity = 1.0 - S_csr.nnz / (S_csr.shape[0] * S_csr.shape[1])

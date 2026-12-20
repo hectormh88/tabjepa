@@ -167,7 +167,7 @@ def main() -> None:
     ax1.set_yticks(y_pos)
     ax1.set_yticklabels(labels, fontsize=9.5)
     ax1.invert_yaxis()
-    ax1.set_xlim(-8.8, 8.8)
+    ax1.set_xlim(-8.8, 11.5)
     ax1.set_xlabel("Gain vs. XGBoost Baseline (+pp Accuracy or +% RMSE reduction)", fontsize=9.5)
     ax1.set_title(
         "A. Clean Test Performance vs. XGBoost (0.0 = XGBoost)",
@@ -228,7 +228,7 @@ def main() -> None:
     ax2.legend(loc="upper right", frameon=True, facecolor="#F8FAFC", edgecolor="#E2E8F0", fontsize=8.5)
 
     fig.suptitle(
-        "TabJEPA v0.1.0 (preset='auto', readout='auto') vs. XGBoost & LightGBM — 9 Real-World Datasets",
+        "TabJEPA v0.2.0 (preset='auto', readout='auto') vs. XGBoost & LightGBM — 9 Real-World Datasets",
         fontsize=13.5,
         fontweight="bold",
         color="#0F172A",

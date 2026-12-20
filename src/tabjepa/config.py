@@ -38,6 +38,12 @@ class ResolvedConfig:
     dropout: float = 0.005
     n_reg_tokens: int = 1
 
+    # v0.2 Nonlinear numerical embeddings (`linear`, `ple`, `plr`)
+    num_embedding: str = "linear"
+    ple_n_bins: int = 32
+    plr_n_frequencies: int = 16
+    plr_freq_sigma: float = 0.1
+
     pred_dim: int = 64
     pred_layers: int = 4
     pred_heads: int = 4
@@ -61,20 +67,22 @@ class ResolvedConfig:
     grad_clip_value: float = 1.0
     use_amp_bf16: bool = True
 
-    # Anti-collapse (SADL)
-    anti_collapse: str = "sadl"  # "sadl", "visreg", "none"
+    # Anti-collapse (`sigreg`, `sadl`, `sadl_sigreg`, `visreg`, `none`)
+    anti_collapse: str = "sigreg"
     sadl_demand_weight: float = 0.2
     sadl_supply_weight: float = 0.05
     sadl_num_proj: int = 256
     sadl_visreg_eps: float = 1e-12
     sadl_full_batch_size: int = 256
+    sigreg_weight: float = 0.5
+    sigreg_num_proj: int = 256
 
-    # Objective (Phase 2 P2A / P2B)
-    target_loss: str = "ln_l1"  # "ln_l1" (default), "mse"
+    # Objective (`ln_l1`, `mse`, `variational` [Var-T-JEPA])
+    target_loss: str = "ln_l1"
     visible_weight: float = 0.0  # 0.5 when T/d <= 0.25, else 0.0
 
-    # Modular Dec 2026 mechanisms (Phase 3 Bloque A)
-    feature_suppression: str = "none"  # "none", "care", "diff_mask", "cib", "anchor", "care_diff"
+    # Modular feature-suppression mitigation (`none`, `care`, `diff_mask`, `cib`, `anchor`, `care_diff`)
+    feature_suppression: str = "none"
     care_weight: float = 0.1
     diff_mask_alpha: float = 0.5
     diff_mask_ema: float = 0.95
@@ -82,8 +90,17 @@ class ResolvedConfig:
     cib_target_rate: float = 0.75
     anchor_weight: float = 0.25
 
-    # Downstream readout
-    readout: str = "auto"  # "auto", "frozen_mlp", "lp_ft", "lp_ft_skip", "hybrid_xgb"
+    # Downstream readout (v0.2 TabM + HL-Gauss + legacy MLP + Hybrid XGB)
+    readout: str = "auto"
+    tabm_k: int = 16
+    tabm_layers: int = 3
+    tabm_lr: float = 2e-3
+    tabm_weight_decay: float = 3e-4
+    regression_loss: str = "hl_gauss"  # "hl_gauss" or "mse"
+    hl_gauss_bins: int = 51
+    hl_gauss_sigma_ratio: float = 0.75
+    calibrate: bool = True
+
     mlp_hidden: int = 256
     mlp_layers: int = 4
     mlp_dropout: float = 0.1
@@ -91,12 +108,12 @@ class ResolvedConfig:
     mlp_weight_decay: float = 1e-4
     mlp_max_epochs: int = 80
     mlp_patience: int = 12
-    lp_epochs: int = 25
-    lp_patience: int = 7
+    lp_epochs: int = 30
+    lp_patience: int = 8
     ft_epochs: int = 35
     ft_patience: int = 8
     ft_enc_lr: float = 5e-5
-    ft_head_lr: float = 3e-4
+    ft_head_lr: float = 4e-4
 
     # Superpowers
     missing_strategy: str = "auto"  # "auto", "latent", "median"
@@ -146,17 +163,22 @@ def resolve_config(
     *,
     preset: str = "auto",
     encoder_size: str = "auto",
-    anti_collapse: str = "sadl",
+    num_embedding: str = "auto",
+    anti_collapse: str = "auto",
     target_loss: str = "ln_l1",
     visible_weight: str | float = "auto",
     feature_suppression: str = "auto",
     readout: str = "auto",
+    regression_loss: str = "auto",
+    tabm_k: str | int = "auto",
+    calibrate: bool = True,
     missing_strategy: str = "auto",
     pretrain_epochs: int | None = None,
     batch_size: int | None = None,
     pretrain_lr: float | None = None,
     sadl_demand_weight: float = 0.2,
     sadl_supply_weight: float = 0.05,
+    sigreg_weight: float = 0.5,
     mlp_hidden: int | None = None,
     use_amp_bf16: bool = True,
     vram_stream_threshold_mb: float = 256.0,
@@ -202,7 +224,39 @@ def resolve_config(
 
     td = profile.td_ratio(cfg.d_model, cfg.n_reg_tokens)
 
-    # 2) Batch size & pretraining epochs scaled smoothly to dataset size & preset
+    # 2) Nonlinear numerical tokenizer (`ple` vs `plr` vs `linear`)
+    cfg.ple_n_bins = 16 if profile.n_num > 64 else 32
+    if num_embedding == "auto":
+        if profile.n_num == 0:
+            cfg.num_embedding = "linear"
+            notes.append("num_embedding='linear' selected (no numerical columns).")
+        elif profile.n_samples < 1_000:
+            cfg.num_embedding = "linear"
+            notes.append(
+                f"num_embedding='linear' selected for small dataset (N={profile.n_samples} < 1000) "
+                "to avoid quantile-bin over-parameterization."
+            )
+        elif profile.n_features > 16 and profile.task_type != "regression" and profile.n_num >= 8:
+            cfg.num_embedding = "plr"
+            notes.append(
+                f"num_embedding='plr' (Quantile-Normal + Periodic Fourier) selected for wider "
+                f"classification manifold (D={profile.n_features}, n_num={profile.n_num})."
+            )
+        else:
+            cfg.num_embedding = "ple"
+            notes.append(
+                f"num_embedding='ple' (Tail-Aware Piecewise Linear, {cfg.ple_n_bins} bins) selected "
+                f"for compact/regression table (D={profile.n_features}, task={profile.task_type})."
+            )
+    elif num_embedding in ("linear", "ple", "plr"):
+        cfg.num_embedding = num_embedding
+        notes.append(f"num_embedding='{num_embedding}' set explicitly by user.")
+    else:
+        raise ValueError(
+            f"num_embedding must be 'auto', 'ple', 'plr', or 'linear', got {num_embedding!r}"
+        )
+
+    # 3) Batch size & pretraining epochs scaled smoothly to dataset size & preset
     if batch_size is not None:
         cfg.batch_size = int(batch_size)
     else:
@@ -233,21 +287,45 @@ def resolve_config(
     if pretrain_lr is not None:
         cfg.pretrain_lr = float(pretrain_lr)
 
-    # 3) Anti-collapse (SADL) & Objective (P2A default)
-    cfg.anti_collapse = anti_collapse
+    # 4) Anti-collapse (`sigreg` [LeJEPA + EMA] vs `sadl` vs `sadl_sigreg` vs `visreg` vs `none`)
+    if anti_collapse == "auto":
+        if profile.task_type == "regression" and profile.n_features <= 16:
+            cfg.anti_collapse = "sadl"
+            notes.append(
+                f"anti_collapse='sadl' selected for compact regression (D={profile.n_features} <= 16)."
+            )
+        else:
+            cfg.anti_collapse = "sigreg"
+            notes.append(
+                "anti_collapse='sigreg' (LeJEPA SIGReg + EMA, arXiv:2511.08544) selected for "
+                "faster pretraining, stronger classification, and sharper OOD geometry."
+            )
+    elif anti_collapse in ("sigreg", "sadl", "sadl_sigreg", "visreg", "none"):
+        cfg.anti_collapse = anti_collapse
+        notes.append(f"anti_collapse='{anti_collapse}' set explicitly by user.")
+    else:
+        raise ValueError(
+            f"anti_collapse must be 'auto', 'sigreg', 'sadl', 'sadl_sigreg', 'visreg', or 'none', got {anti_collapse!r}"
+        )
+
     cfg.sadl_demand_weight = float(sadl_demand_weight)
     cfg.sadl_supply_weight = float(sadl_supply_weight)
     cfg.sadl_full_batch_size = min(256, cfg.batch_size)
+    cfg.sigreg_weight = float(sigreg_weight)
+    if target_loss not in ("ln_l1", "mse", "variational"):
+        raise ValueError(
+            f"target_loss must be 'ln_l1', 'mse', or 'variational', got {target_loss!r}"
+        )
     cfg.target_loss = target_loss
     cfg.use_amp_bf16 = bool(use_amp_bf16)
     cfg.vram_stream_threshold_mb = float(vram_stream_threshold_mb)
 
-    # 4) Phase 2 Empirical T/d <= 0.25 Phase-Transition Law for Visible Supervision (P2B)
+    # 5) Phase 2 Empirical T/d <= 0.25 Phase-Transition Law for Visible Supervision (P2B)
     if visible_weight == "auto":
-        if td <= 0.25 and target_loss == "ln_l1":
+        if td <= 0.25 and target_loss in ("ln_l1", "variational"):
             cfg.visible_weight = 0.5
             notes.append(
-                f"visible_weight=0.5 (P2B) enabled because T/d={td:.2f} <= 0.25 with target_loss='ln_l1'."
+                f"visible_weight=0.5 (P2B) enabled because T/d={td:.2f} <= 0.25 with target_loss='{target_loss}'."
             )
         else:
             cfg.visible_weight = 0.0
@@ -258,7 +336,7 @@ def resolve_config(
         cfg.visible_weight = float(visible_weight)
         notes.append(f"visible_weight={cfg.visible_weight} set explicitly by user.")
 
-    # 5) Phase 3 Feature-Suppression Mitigation (`CARE`, `DiffMask`, `CIB`, `Anchor`)
+    # 6) Phase 3 Feature-Suppression Mitigation (`CARE`, `DiffMask`, `CIB`, `Anchor`)
     if feature_suppression == "auto":
         num_frac = float(profile.n_num) / float(max(1, profile.n_features))
         is_dense_numeric = (
@@ -283,42 +361,58 @@ def resolve_config(
         cfg.feature_suppression = feature_suppression
         notes.append(f"feature_suppression='{feature_suppression}' set explicitly by user.")
 
-    # 6) Downstream readout & MLP capacity
+    # 7) Downstream readout (TabM + HL-Gauss + calibration)
     cfg.readout = readout
+    cfg.calibrate = bool(calibrate)
+    if tabm_k == "auto":
+        cfg.tabm_k = 8 if profile.n_classes >= 200 else (8 if preset == "fast" else 16)
+    else:
+        cfg.tabm_k = max(1, int(tabm_k))
+
+    if regression_loss == "auto":
+        cfg.regression_loss = "hl_gauss" if profile.task_type == "regression" else "mse"
+        if profile.task_type == "regression":
+            notes.append(
+                f"regression_loss='hl_gauss' ({cfg.hl_gauss_bins} bins) enabled for bounded NaN resilience, "
+                "tighter conformal intervals, and native quantiles."
+            )
+    elif regression_loss in ("hl_gauss", "mse"):
+        cfg.regression_loss = regression_loss
+    else:
+        raise ValueError(
+            f"regression_loss must be 'auto', 'hl_gauss', or 'mse', got {regression_loss!r}"
+        )
+
     if mlp_hidden is not None:
         cfg.mlp_hidden = int(mlp_hidden)
     else:
         cfg.mlp_hidden = 512 if profile.n_classes >= 20 else 256
+
     if preset == "fast":
         cfg.mlp_max_epochs = 40
-        cfg.lp_epochs = 35 if profile.n_samples < 5_000 else 20
-        cfg.lp_patience = 10 if profile.n_samples < 5_000 else 6
+        cfg.lp_epochs = 30 if profile.n_samples < 5_000 else 20
+        cfg.lp_patience = 8 if profile.n_samples < 5_000 else 6
         cfg.ft_epochs = 20 if profile.n_samples < 5_000 else 15
     elif profile.n_samples < 5_000:
         cfg.lp_epochs = 45
         cfg.lp_patience = 10
 
-    # 7) Missing-value strategy at inference
+    # 8) Missing-value strategy (latent predictor imputation vs median)
     if missing_strategy == "auto":
-        if profile.n_features >= 12 and profile.zero_fraction < 0.50:
+        if profile.n_features >= 12 and profile.zero_fraction < 0.35:
             cfg.missing_strategy = "latent"
             notes.append(
-                "missing_strategy='latent' enabled (native JEPA predictor imputation for test-time NaNs)."
+                f"missing_strategy='latent' (JEPA predictor imputation) enabled for D={profile.n_features} >= 12."
             )
         else:
             cfg.missing_strategy = "median"
             notes.append(
-                "missing_strategy='median' selected for compact/sparse schema (D < 12 or zero_frac >= 0.50)."
+                f"missing_strategy='median' selected for compact/sparse table "
+                f"(D={profile.n_features}, zero_frac={profile.zero_fraction:.2f})."
             )
     else:
         cfg.missing_strategy = missing_strategy
-
-    # Guard against tiny tables where masking shares need at least 1 ctx and 1 trgt token
-    if profile.n_features <= 3:
-        cfg.mask_min_ctx_share = 0.34
-        cfg.mask_max_ctx_share = 0.50
-        cfg.mask_min_trgt_share = 0.34
-        cfg.mask_max_trgt_share = 0.50
+        notes.append(f"missing_strategy='{missing_strategy}' set explicitly by user.")
 
     cfg.rationale = notes
     return cfg

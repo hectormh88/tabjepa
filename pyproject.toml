@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tabjepa"
-version = "0.1.0"
+version = "0.2.0"
 description = "Self-supervised Tabular Joint-Embedding Predictive Architecture (T-JEPA + SADL) with XGBoost-style API, native missing-value latent imputation, zero-label OOD detection, and self-sparsifying retrieval codes."
 readme = "README.md"
 license = { text = "Apache-2.0" }

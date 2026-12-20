@@ -4,9 +4,11 @@ Handles:
   - Automatic detection of numerical vs. categorical columns (with optional manual override)
   - Train-only median/mode imputation + exact missing-cell boolean mask preservation
   - Unknown categorical values safely mapped to a dedicated fallback / mode index
-  - Dual output formats:
-      * `X_jepa`: MinMax-scaled numericals + integer category indices (for JEPA Tokenizer)
-      * `X_raw` : MinMax-scaled numericals + One-Hot categoricals (for RawSkip & Hybrid-XGB)
+  - Multi-view feature formats:
+      * `X_jepa`: MinMax-scaled numericals + integer category indices (base JEPA / PLE format)
+      * `X_plr` : Quantile-Normal numericals clipped to `[-5, 5]` + integer cats (PLR format)
+      * `X_raw` : MinMax-scaled numericals + One-Hot categoricals (RawSkip & Hybrid-XGB)
+      * `X_ple` : Tail-Aware Piecewise Linear numericals + One-Hot categoricals (TabM PLE-Skip)
   - Target encoding for classification (arbitrary class labels) & StandardScaler for regression
 """
 
@@ -15,6 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from scipy.stats import norm
 from sklearn.preprocessing import LabelEncoder
 
 
@@ -36,18 +39,128 @@ def _cat_key(v: Any) -> str:
     return str(v)
 
 
+def fit_tail_aware_ple_bins(
+    X_num: np.ndarray, n_bins: int = 32, mode_threshold: float = 0.15
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Fit leak-free Tail-Aware Piecewise Linear Encoding (PLE) quantile bins on `[N, n_num]`.
+
+    If a single value (e.g. `0.0` in zero-inflated columns like `capital-gain`) accounts for
+    more than `mode_threshold` of finite entries, places an explicit bin edge at the mode and
+    allocates full quantile resolution across the non-mode tail so thresholds are never collapsed.
+
+    Returns `(bin_left, bin_inv_width, bin_mask)` each of shape `[n_num, n_bins]` (`float32`).
+    """
+    n_num = int(X_num.shape[1])
+    left = np.zeros((n_num, n_bins), dtype=np.float32)
+    inv_w = np.zeros((n_num, n_bins), dtype=np.float32)
+    mask = np.zeros((n_num, n_bins), dtype=np.float32)
+
+    qs = np.linspace(0.0, 1.0, n_bins + 1)
+    for j in range(n_num):
+        col = X_num[:, j].astype(np.float64)
+        valid = col[np.isfinite(col)]
+        if valid.size < 2:
+            edges = np.array([0.0, 1.0], dtype=np.float64)
+        else:
+            vals_u, cnts_u = np.unique(valid, return_counts=True)
+            if vals_u.size <= n_bins + 1:
+                edges = vals_u.astype(np.float64)
+            else:
+                mode_idx = int(cnts_u.argmax())
+                mode_frac = float(cnts_u[mode_idx]) / float(valid.size)
+                if mode_frac > mode_threshold:
+                    mode_val = vals_u[mode_idx]
+                    non_mode = valid[valid != mode_val]
+                    if non_mode.size >= 2:
+                        q_tail = np.quantile(non_mode, np.linspace(0.0, 1.0, n_bins))
+                        edges = np.unique(np.concatenate([[mode_val], q_tail]))
+                    else:
+                        edges = np.unique(np.quantile(valid, qs))
+                else:
+                    edges = np.unique(np.quantile(valid, qs))
+            if edges.size < 2:
+                edges = np.array([float(valid[0]), float(valid[0]) + 1.0], dtype=np.float64)
+
+        m = min(n_bins, int(edges.size) - 1)
+        widths = np.maximum(edges[1 : m + 1] - edges[:m], 1e-12)
+        left[j, :m] = edges[:m].astype(np.float32)
+        inv_w[j, :m] = (1.0 / widths).astype(np.float32)
+        mask[j, :m] = 1.0
+    return left, inv_w, mask
+
+
+def encode_ple_numpy(
+    X_num: np.ndarray,
+    bin_left: np.ndarray,
+    bin_inv_width: np.ndarray,
+    bin_mask: np.ndarray,
+) -> np.ndarray:
+    """Vectorized NumPy Piecewise Linear Encoding `[N, n_num]` -> `[N, n_num, n_bins]` in `[0, 1]`."""
+    z = (X_num[:, :, None] - bin_left[None, :, :]) * bin_inv_width[None, :, :]
+    return (np.clip(z, 0.0, 1.0) * bin_mask[None, :, :]).astype(np.float32)
+
+
+def _fit_quantile_normal(
+    X_num: np.ndarray, n_quantiles: int = 1000, subsample: int = 100_000, seed: int = 0
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fit pure-NumPy leak-free Quantile-Normal lookup tables `[n_num, Q]` + `q_ref [Q]`."""
+    n, n_num = X_num.shape
+    eff_q = max(2, min(int(n_quantiles), int(n)))
+    q_ref = np.linspace(0.0, 1.0, eff_q, dtype=np.float64)
+
+    if n > subsample:
+        rng = np.random.default_rng(seed)
+        sub = X_num[rng.choice(n, size=subsample, replace=False)]
+    else:
+        sub = X_num
+
+    q_vals = np.zeros((n_num, eff_q), dtype=np.float32)
+    for j in range(n_num):
+        col = sub[:, j].astype(np.float64)
+        valid = col[np.isfinite(col)]
+        if valid.size == 0:
+            q_vals[j] = np.linspace(0.0, 1.0, eff_q, dtype=np.float32)
+        else:
+            q_vals[j] = np.quantile(valid, q_ref).astype(np.float32)
+    return q_ref.astype(np.float32), q_vals
+
+
+def _transform_quantile_normal(
+    X_num: np.ndarray, q_ref: np.ndarray, q_vals: np.ndarray, clip_bound: float = 5.0
+) -> np.ndarray:
+    """Map numerical columns `[N, n_num]` through monotonic Quantile-Normal lookup, clipped to `[-5, 5]`."""
+    n, n_num = X_num.shape
+    out = np.zeros((n, n_num), dtype=np.float32)
+    eps = 1e-7
+    q_ref64 = q_ref.astype(np.float64)
+    for j in range(n_num):
+        qv = q_vals[j].astype(np.float64)
+        col = X_num[:, j].astype(np.float64)
+        if qv[-1] - qv[0] <= 1e-12:
+            out[:, j] = 0.0
+            continue
+        # Symmetric average of left- and right-interpolated empirical CDF (matches sklearn QuantileTransformer)
+        u_lo = np.interp(col, qv, q_ref64)
+        u_hi = -np.interp(-col, -qv[::-1], -q_ref64[::-1])
+        u = np.clip(0.5 * (u_lo + u_hi), eps, 1.0 - eps)
+        out[:, j] = np.clip(norm.ppf(u), -clip_bound, clip_bound).astype(np.float32)
+    return out
+
+
 class TabularPreprocessor:
-    """Fit-on-train preprocessor producing leak-free JEPA and raw-feature representations."""
+    """Fit-on-train preprocessor producing leak-free JEPA, PLR, PLE, and raw-feature representations."""
 
     def __init__(
         self,
         cat_features: list[int | str] | None = None,
         max_auto_cat_cardinality: int = 50,
         max_ohe_cardinality: int = 128,
+        ple_n_bins: int = 32,
     ) -> None:
         self.cat_features_arg = cat_features
         self.max_auto_cat_cardinality = max_auto_cat_cardinality
         self.max_ohe_cardinality = max_ohe_cardinality
+        self.ple_n_bins = int(ple_n_bins)
 
         self.is_fitted_: bool = False
         self.feature_names_: list[str] = []
@@ -61,6 +174,16 @@ class TabularPreprocessor:
         self.num_scale_: dict[int, float] = {}
         self.num_median_scaled_: dict[int, float] = {}
         self.num_median_raw_: dict[int, float] = {}
+
+        # v0.2: Tail-Aware PLE bins & Quantile-Normal tables (fit strictly on training numericals)
+        self.ple_n_bins_: int = int(ple_n_bins)
+        self.ple_left_: np.ndarray | None = None
+        self.ple_inv_width_: np.ndarray | None = None
+        self.ple_mask_: np.ndarray | None = None
+        self.qn_ref_: np.ndarray | None = None
+        self.qn_vals_: np.ndarray | None = None
+        self.ple_skip_slices_: list[tuple[int, int]] = []
+        self.ple_skip_dim_: int = 0
 
         # Categorical vocabularies: value -> int id in 0..C-1; unknown -> mode id
         self.cat_vocab_: dict[int, dict[Any, int]] = {}
@@ -107,7 +230,6 @@ class TabularPreprocessor:
         if arr.dtype == object or arr.dtype.kind in ("U", "S", "b"):
             cat_hints = []
             for col in cols:
-                # Try numeric cast for object arrays
                 try:
                     _ = col.astype(np.float64)
                     cat_hints.append(False)
@@ -124,7 +246,6 @@ class TabularPreprocessor:
                 return ~np.isfinite(f)
             except (ValueError, TypeError):
                 pass
-        # Object / string / categorical column
         mask = np.zeros(len(col), dtype=bool)
         for i, v in enumerate(col):
             if v is None:
@@ -141,7 +262,6 @@ class TabularPreprocessor:
         self.n_features_in_ = len(cols)
         self.task_type_ = task_type
 
-        # Resolve categorical feature indices
         explicit_cat: set[int] = set()
         if self.cat_features_arg is not None:
             name_to_idx = {n: i for i, n in enumerate(names)}
@@ -163,6 +283,8 @@ class TabularPreprocessor:
         self.cat_vocab_.clear()
         self.cat_mode_id_.clear()
         self.cat_freq_.clear()
+
+        scaled_num_cols: list[np.ndarray] = []
 
         for idx, col in enumerate(cols):
             is_cat = (idx in explicit_cat) or (self.cat_features_arg is None and cat_hints[idx])
@@ -189,7 +311,8 @@ class TabularPreprocessor:
             else:
                 self.num_indices_.append(idx)
                 f = col.astype(np.float64)
-                valid = f[np.isfinite(f)]
+                miss = ~np.isfinite(f)
+                valid = f[~miss]
                 if valid.size == 0:
                     cmin, cmax, cmed = 0.0, 1.0, 0.0
                 else:
@@ -202,26 +325,59 @@ class TabularPreprocessor:
                 self.num_scale_[idx] = scale
                 self.num_median_raw_[idx] = cmed
                 self.num_median_scaled_[idx] = float((cmed - cmin) * scale) if span > 1e-12 else 0.0
+                f_clean = np.where(miss, cmed, f)
+                scaled_num_cols.append(((f_clean - cmin) * scale).astype(np.float32))
+
+        # Fit v0.2 Tail-Aware PLE bins & Quantile-Normal tables strictly on training numericals
+        n_rows_fit = len(cols[0]) if cols else 0
+        eff_bins = 16 if len(self.num_indices_) > 64 else int(self.ple_n_bins)
+        eff_bins = max(4, min(eff_bins, max(4, n_rows_fit // 20)))
+        self.ple_n_bins_ = eff_bins
+        if scaled_num_cols:
+            X_num_s = np.stack(scaled_num_cols, axis=1).astype(np.float32)
+            self.ple_left_, self.ple_inv_width_, self.ple_mask_ = fit_tail_aware_ple_bins(
+                X_num_s, n_bins=eff_bins
+            )
+            self.qn_ref_, self.qn_vals_ = _fit_quantile_normal(X_num_s, n_quantiles=1000)
+        else:
+            self.ple_left_ = None
+            self.ple_inv_width_ = None
+            self.ple_mask_ = None
+            self.qn_ref_ = None
+            self.qn_vals_ = None
 
         # Build OHE slice layout matching `X_raw` (high-cardinality falls back to 1-col frequency)
         cat_card_map = {c: card for c, card in self.cardinalities_}
         self.ohe_slices_ = []
+        self.ple_skip_slices_ = []
         cur = 0
+        cur_ple = 0
         for c in range(self.n_features_in_):
             if c in cat_card_map:
                 card = cat_card_map[c]
                 w = card if card <= self.max_ohe_cardinality else 1
+                self.ohe_slices_.append((cur, cur + w))
+                self.ple_skip_slices_.append((cur_ple, cur_ple + w))
+                cur += w
+                cur_ple += w
             else:
-                w = 1
-            self.ohe_slices_.append((cur, cur + w))
-            cur += w
+                self.ohe_slices_.append((cur, cur + 1))
+                self.ple_skip_slices_.append((cur_ple, cur_ple + eff_bins))
+                cur += 1
+                cur_ple += eff_bins
         self.raw_dim_ = cur
+        self.ple_skip_dim_ = cur_ple
 
         if y is not None:
             self.fit_target(y, task_type=task_type)
 
         self.is_fitted_ = True
         return self
+
+    def ple_bins_tuple(self) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+        if self.ple_left_ is None or self.ple_inv_width_ is None or self.ple_mask_ is None:
+            return None
+        return (self.ple_left_, self.ple_inv_width_, self.ple_mask_)
 
     def fit_target(self, y: Any, task_type: str) -> None:
         self.task_type_ = task_type
@@ -302,6 +458,40 @@ class TabularPreprocessor:
 
         return X_jepa, X_raw, miss_mask
 
+    def transform_for_model(self, X_jepa: np.ndarray, num_embedding: str) -> np.ndarray:
+        """Apply Quantile-Normal scaling to numerical columns when `num_embedding='plr'`."""
+        if (
+            num_embedding != "plr"
+            or not self.num_indices_
+            or self.qn_ref_ is None
+            or self.qn_vals_ is None
+        ):
+            return X_jepa
+        out = X_jepa.copy()
+        out[:, self.num_indices_] = _transform_quantile_normal(
+            X_jepa[:, self.num_indices_], self.qn_ref_, self.qn_vals_
+        )
+        return out
+
+    def transform_ple_skip(self, X_jepa: np.ndarray, X_raw: np.ndarray) -> np.ndarray:
+        """Build column-ordered `[TailAwarePLE(num) | OHE(cat)]` array matching `ple_skip_slices_`."""
+        n = len(X_jepa)
+        if self.ple_left_ is None or self.ple_inv_width_ is None or self.ple_mask_ is None:
+            return X_raw
+        out = np.zeros((n, self.ple_skip_dim_), dtype=np.float32)
+        ple_all = encode_ple_numpy(
+            X_jepa[:, self.num_indices_], self.ple_left_, self.ple_inv_width_, self.ple_mask_
+        )  # [N, n_num, n_bins]
+        num_pos = {c: i for i, c in enumerate(self.num_indices_)}
+        for c in range(self.n_features_in_):
+            ps, pe = self.ple_skip_slices_[c]
+            if c in num_pos:
+                out[:, ps:pe] = ple_all[:, num_pos[c], :]
+            else:
+                rs, re = self.ohe_slices_[c]
+                out[:, ps:pe] = X_raw[:, rs:re]
+        return out
+
     def token_maps(self, n_reg_tokens: int = 1) -> tuple[list[int], dict[int, int]]:
         """Map Tokenizer positions <-> raw column indices (`0..n_reg-1` are [REG] tokens)."""
         tok_to_raw = [-1] * n_reg_tokens + list(self.num_indices_) + list(self.cat_indices_)
@@ -313,6 +503,8 @@ class TabularPreprocessor:
             "cat_features_arg": self.cat_features_arg,
             "max_auto_cat_cardinality": self.max_auto_cat_cardinality,
             "max_ohe_cardinality": self.max_ohe_cardinality,
+            "ple_n_bins": self.ple_n_bins,
+            "ple_n_bins_": self.ple_n_bins_,
             "is_fitted_": self.is_fitted_,
             "feature_names_": self.feature_names_,
             "n_features_in_": self.n_features_in_,
@@ -323,6 +515,13 @@ class TabularPreprocessor:
             "num_scale_": self.num_scale_,
             "num_median_scaled_": self.num_median_scaled_,
             "num_median_raw_": self.num_median_raw_,
+            "ple_left_": self.ple_left_,
+            "ple_inv_width_": self.ple_inv_width_,
+            "ple_mask_": self.ple_mask_,
+            "qn_ref_": self.qn_ref_,
+            "qn_vals_": self.qn_vals_,
+            "ple_skip_slices_": self.ple_skip_slices_,
+            "ple_skip_dim_": self.ple_skip_dim_,
             "cat_vocab_": self.cat_vocab_,
             "cat_mode_id_": self.cat_mode_id_,
             "cat_freq_": self.cat_freq_,
@@ -340,7 +539,9 @@ class TabularPreprocessor:
             cat_features=st["cat_features_arg"],
             max_auto_cat_cardinality=st["max_auto_cat_cardinality"],
             max_ohe_cardinality=st.get("max_ohe_cardinality", 128),
+            ple_n_bins=st.get("ple_n_bins", 32),
         )
+        obj.ple_n_bins_ = int(st.get("ple_n_bins_", obj.ple_n_bins))
         obj.is_fitted_ = st["is_fitted_"]
         obj.feature_names_ = st["feature_names_"]
         obj.n_features_in_ = st["n_features_in_"]
@@ -351,11 +552,20 @@ class TabularPreprocessor:
         obj.num_scale_ = {int(k): float(v) for k, v in st["num_scale_"].items()}
         obj.num_median_scaled_ = {int(k): float(v) for k, v in st["num_median_scaled_"].items()}
         obj.num_median_raw_ = {int(k): float(v) for k, v in st["num_median_raw_"].items()}
+        obj.ple_left_ = st.get("ple_left_")
+        obj.ple_inv_width_ = st.get("ple_inv_width_")
+        obj.ple_mask_ = st.get("ple_mask_")
+        obj.qn_ref_ = st.get("qn_ref_")
+        obj.qn_vals_ = st.get("qn_vals_")
+        obj.ohe_slices_ = [tuple(x) for x in st["ohe_slices_"]]
+        obj.raw_dim_ = int(st["raw_dim_"])
+        obj.ple_skip_slices_ = [
+            tuple(x) for x in st.get("ple_skip_slices_", obj.ohe_slices_)
+        ]
+        obj.ple_skip_dim_ = int(st.get("ple_skip_dim_", obj.raw_dim_))
         obj.cat_vocab_ = {int(k): dict(v) for k, v in st["cat_vocab_"].items()}
         obj.cat_mode_id_ = {int(k): int(v) for k, v in st["cat_mode_id_"].items()}
         obj.cat_freq_ = {int(k): list(v) for k, v in st.get("cat_freq_", {}).items()}
-        obj.ohe_slices_ = [tuple(x) for x in st["ohe_slices_"]]
-        obj.raw_dim_ = int(st["raw_dim_"])
         obj.task_type_ = st["task_type_"]
         obj.y_mean_ = float(st["y_mean_"])
         obj.y_std_ = float(st["y_std_"])

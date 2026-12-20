@@ -34,6 +34,7 @@ from sklearn.datasets import fetch_openml
 from sklearn.metrics import (
     accuracy_score,
     balanced_accuracy_score,
+    log_loss,
     r2_score,
     roc_auc_score,
     root_mean_squared_error,
@@ -43,6 +44,7 @@ from xgboost import XGBClassifier, XGBRegressor
 
 from tabjepa import TabJEPAClassifier, TabJEPARegressor
 from tabjepa.preprocess import TabularPreprocessor
+from tabjepa.superpowers import compute_ece
 
 warnings.filterwarnings("ignore", category=UserWarning)
 
@@ -69,8 +71,13 @@ def _eval_metrics(
         "accuracy": float(accuracy_score(y_true, y_pred)),
         "balanced_accuracy": float(balanced_accuracy_score(y_true, y_pred)),
     }
-    if task_type == "binary" and probs is not None:
-        out["roc_auc"] = float(roc_auc_score(y_true, probs[:, 1]))
+    if probs is not None:
+        p = np.clip(probs, 1e-7, 1.0 - 1e-7)
+        p = p / p.sum(axis=1, keepdims=True)
+        out["logloss"] = float(log_loss(y_true, p, labels=list(range(p.shape[1]))))
+        out["ece"] = float(compute_ece(p, y_true.astype(np.int64)))
+        if task_type == "binary":
+            out["roc_auc"] = float(roc_auc_score(y_true, p[:, 1]))
     return out
 
 
@@ -324,15 +331,26 @@ def benchmark_one_dataset(
     tabjepa_time = time.perf_counter() - t0
     print(model.explain_config(), flush=True)
 
-    # 2) Clean test metrics for TabJEPA (pure neural)
+    # 2) Clean test metrics + Conformal uncertainty for TabJEPA (pure neural)
+    conformal_info: dict[str, float] = {}
     if task_type == "regression":
-        y_pred_clean = model.predict(X_te)
+        y_pred_clean, lo90, hi90 = model.predict_interval(X_te, alpha=0.10)
         tj_clean = _eval_metrics("regression", y_te, y_pred_clean, None)
+        conformal_info = {
+            "conformal_90_coverage": round(float(((y_te >= lo90) & (y_te <= hi90)).mean()), 4),
+            "conformal_90_avg_width": round(float((hi90 - lo90).mean()), 4),
+        }
     else:
         pr_clean = model.predict_proba(X_te)
         y_pred_clean = model.predict(X_te)
         y_te_enc = model.preprocessor_.transform_target(y_te).astype(np.int64)
         tj_clean = _eval_metrics(model.preprocessor_.task_type_, y_te_enc, np.argmax(pr_clean, axis=1), pr_clean)
+        pred_sets = model.predict_set(X_te, alpha=0.10)
+        conformal_info = {
+            "temperature": round(float(getattr(model, "temperature_", 1.0)), 4),
+            "conformal_90_coverage": round(float(np.mean([yt in ps for yt, ps in zip(y_te, pred_sets)])), 4),
+            "conformal_90_avg_set_size": round(float(np.mean([len(ps) for ps in pred_sets])), 3),
+        }
 
     # 3) Reusable multi-readout hybrid (`clone_pretrained` + `fit_head` with `hybrid_xgb`) — ZERO extra pretrain!
     t_hyb = time.perf_counter()
@@ -409,6 +427,9 @@ def benchmark_one_dataset(
         "auto_config": {
             "d_model": model.config_.d_model,
             "td_ratio": round(model.profile_.td_ratio(model.config_.d_model, model.config_.n_reg_tokens), 3),
+            "num_embedding": model.config_.num_embedding,
+            "anti_collapse": model.config_.anti_collapse,
+            "regression_loss": model.config_.regression_loss,
             "visible_weight": model.config_.visible_weight,
             "feature_suppression": model.config_.feature_suppression,
             "missing_strategy": model.config_.missing_strategy,
@@ -418,6 +439,7 @@ def benchmark_one_dataset(
         "tabjepa_pure": {
             "clean": tj_clean,
             "missing_40pct": tj_nan,
+            "uncertainty_conformal": conformal_info,
             "ood_noise_auc": round(tj_ood_noise, 4),
             "ood_colswap_auc": round(tj_ood_swap, 4),
             "s2_sparsity": round(s2_sparsity, 4),

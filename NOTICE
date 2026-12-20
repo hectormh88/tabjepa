@@ -55,6 +55,27 @@ upon the following open-source projects, benchmarks, and scientific papers:
     Kumar et al., "Fine-Tuning can Distort Pretrained Features and Underperform
     Out-of-Distribution" (ICLR 2022, arXiv:2202.10054)
 
+12. LeJEPA & SIGReg (Sketched Isotropic Gaussian Regularization)
+    Balestriero & LeCun, "LeJEPA: Provable and Scalable Self-Supervised Learning
+    Without the Heuristics" (arXiv:2511.08544)
+
+13. TabM (Parameter-Efficient Ensembling via BatchEnsemble)
+    Gorishniy, Kotelnikov, Babenko, "TabM: Advancing Tabular Deep Learning with
+    Parameter-Efficient Ensembling" (ICLR 2025, arXiv:2410.24210, Apache-2.0)
+
+14. PLE & PLR Numerical Embeddings
+    Gorishniy, Rubachev, Babenko, "On Embeddings for Numerical Features in
+    Tabular Deep Learning" (NeurIPS 2022, arXiv:2203.05556, Apache-2.0)
+
+15. HL-Gauss (Histogram Loss with Gaussian Smoothing)
+    Imani & White (ICML 2018); Farebrother et al., "Stop Regressing: Training
+    Value Functions via Classification for Scalable Deep RL"
+    (ICML 2024, arXiv:2403.03950)
+
+16. Var-T-JEPA (Variational Joint-Embedding Predictive Architecture)
+    Gögl et al., "Var-JEPA: A Variational Formulation of the Joint-Embedding
+    Predictive Architecture" (ICML 2026, arXiv:2603.20111)
+
 Development Transparency:
 Parts of the engineering, benchmarking, and test suite for tabjepa were
 developed with assistance from Gemini 4 Neon via Google Antigravity.

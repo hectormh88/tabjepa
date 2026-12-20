@@ -48,7 +48,7 @@ def test_classifier_binary_auto_and_explain():
 
     info = clf.explain_config()
     assert "TabJEPAClassifier" in info
-    assert clf.readout_name_ in ("frozen_mlp", "lp_ft", "lp_ft_skip")
+    assert clf.readout_name_ in ("frozen_tabm", "lp_ft_tabm", "lp_ft_tabm_skip")
     assert len(clf.readout_leaderboard_) == 3
 
 

@@ -223,3 +223,59 @@ class SADLRegularizer(nn.Module):
                 "supply_k": mincut_k.detach(),
                 "demand_q": target_q.detach(),
             }
+
+
+class SIGRegRegularizer(nn.Module):
+    """Sketched Isotropic Gaussian Regularization (`LeJEPA`, Balestriero & LeCun, arXiv:2511.08544).
+
+    Uses random 1D unit projections and the Epps-Pulley characteristic-function goodness-of-fit
+    distance to standard isotropic Gaussian `N(0, I)` in `O(N * d * M)` linear time and memory.
+    """
+
+    def __init__(
+        self,
+        num_proj: int = 256,
+        n_knots: int = 17,
+        t_max: float = 5.0,
+        weight: float = 0.5,
+        max_tokens: int = 2048,
+    ) -> None:
+        super().__init__()
+        self.num_proj = int(num_proj)
+        self.weight = float(weight)
+        self.max_tokens = int(max_tokens)
+
+        t = torch.linspace(0.0, float(t_max), int(n_knots), dtype=torch.float32)
+        dt = float(t_max) / float(max(1, n_knots - 1))
+        trap_w = torch.full_like(t, dt)
+        trap_w[0] = 0.5 * dt
+        trap_w[-1] = 0.5 * dt
+        sym_w = trap_w * 2.0
+        sym_w[0] = trap_w[0]
+        phi0 = torch.exp(-0.5 * t.square())
+
+        self.register_buffer("t_grid", t)
+        self.register_buffer("phi0", phi0)
+        self.register_buffer("quad_w", sym_w * phi0)
+
+    def forward(self, z: torch.Tensor) -> torch.Tensor:
+        """Compute weighted Epps-Pulley isotropic Gaussianity loss strictly in float32."""
+        with torch.autocast(device_type=z.device.type, enabled=False):
+            zf = z.float().reshape(-1, z.size(-1))
+            if zf.size(0) > self.max_tokens:
+                idx = torch.randperm(zf.size(0), device=zf.device)[: self.max_tokens]
+                zf = zf[idx]
+            d = zf.size(-1)
+            u = F.normalize(
+                torch.randn(d, self.num_proj, device=zf.device, dtype=torch.float32),
+                dim=0,
+                eps=1e-8,
+            )
+            proj = zf @ u  # [N, M]
+            angles = proj.unsqueeze(-1) * self.t_grid  # [N, M, K]
+            ecf_cos = torch.cos(angles).mean(dim=0)
+            ecf_sin = torch.sin(angles).mean(dim=0)
+            err = (ecf_cos - self.phi0.unsqueeze(0)).square() + ecf_sin.square()
+            stat = (err * self.quad_w.unsqueeze(0)).sum(dim=-1).mean()
+            return self.weight * stat
+

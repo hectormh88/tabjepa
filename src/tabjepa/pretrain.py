@@ -1,4 +1,4 @@
-"""Unified self-supervised TabJEPA pretraining engine (SADL + P2A/P2B + Dec 2026 modules)."""
+"""Unified self-supervised TabJEPA pretraining engine (SIGReg / SADL + P2A/P2B + Var-T-JEPA)."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ import torch.nn.functional as F
 from tabjepa.architecture import (
     TabularJEPAEncoder,
     TabularJEPAPredictor,
+    VarTJEPAPredictor,
     gather_tokens,
     init_jepa_weights,
 )
@@ -26,7 +27,7 @@ from tabjepa.objectives import (
     FixedTargetAnchorHead,
     sample_feature_masks_gpu,
 )
-from tabjepa.sadl import SADLRegularizer
+from tabjepa.sadl import SADLRegularizer, SIGRegRegularizer
 
 
 def set_all_seeds(seed: int) -> None:
@@ -76,6 +77,7 @@ def pretrain_tabjepa(
     seed: int,
     device: torch.device,
     verbose: bool = False,
+    ple_bins: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
 ) -> dict[str, Any]:
     """Self-supervised pretraining on unlabeled tabular rows."""
     set_all_seeds(seed)
@@ -92,6 +94,10 @@ def pretrain_tabjepa(
         dim_feedforward=cfg.dim_feedforward,
         dropout=cfg.dropout,
         n_reg_tokens=cfg.n_reg_tokens,
+        num_embedding=cfg.num_embedding,
+        ple_bins=ple_bins,
+        plr_n_frequencies=cfg.plr_n_frequencies,
+        plr_freq_sigma=cfg.plr_freq_sigma,
     )
     ctx_enc.apply(init_jepa_weights)
     ctx_enc.to(device)
@@ -100,19 +106,34 @@ def pretrain_tabjepa(
     for p in tgt_enc.parameters():
         p.requires_grad = False
 
-    predictor = TabularJEPAPredictor(
-        n_tokens=ctx_enc.n_tokens,
-        d_model=cfg.d_model,
-        pred_dim=cfg.pred_dim,
-        n_layers=cfg.pred_layers,
-        n_heads=cfg.pred_heads,
-        dim_feedforward=cfg.pred_ff_dim,
-        dropout=cfg.pred_dropout,
-    )
+    is_variational = cfg.target_loss == "variational"
+    if is_variational:
+        predictor: TabularJEPAPredictor = VarTJEPAPredictor(
+            n_tokens=ctx_enc.n_tokens,
+            d_model=cfg.d_model,
+            pred_dim=cfg.pred_dim,
+            n_layers=cfg.pred_layers,
+            n_heads=cfg.pred_heads,
+            dim_feedforward=cfg.pred_ff_dim,
+            dropout=cfg.pred_dropout,
+        )
+    else:
+        predictor = TabularJEPAPredictor(
+            n_tokens=ctx_enc.n_tokens,
+            d_model=cfg.d_model,
+            pred_dim=cfg.pred_dim,
+            n_layers=cfg.pred_layers,
+            n_heads=cfg.pred_heads,
+            dim_feedforward=cfg.pred_ff_dim,
+            dropout=cfg.pred_dropout,
+        )
     predictor.apply(init_jepa_weights)
+    if isinstance(predictor, VarTJEPAPredictor):
+        nn.init.zeros_(predictor.logvar_proj.weight)
+        nn.init.zeros_(predictor.logvar_proj.bias)
     predictor.to(device)
 
-    # Modular Dec 2026 auxiliary pretraining-only modules
+    # Modular auxiliary pretraining-only modules
     fs_mode = cfg.feature_suppression
     use_care = fs_mode in ("care", "care_diff")
     use_diff_mask = fs_mode in ("diff_mask", "care_diff")
@@ -141,12 +162,20 @@ def pretrain_tabjepa(
         aux_modules.append(cib_gate)
 
     sadl_reg: SADLRegularizer | None = None
-    if cfg.anti_collapse in ("sadl", "visreg"):
+    if cfg.anti_collapse in ("sadl", "visreg", "sadl_sigreg"):
         sadl_reg = SADLRegularizer(
             demand_weight=cfg.sadl_demand_weight,
-            supply_weight=cfg.sadl_supply_weight if cfg.anti_collapse == "sadl" else 0.0,
+            supply_weight=cfg.sadl_supply_weight if cfg.anti_collapse != "visreg" else 0.0,
             num_proj=cfg.sadl_num_proj,
             visreg_eps=cfg.sadl_visreg_eps,
+        ).to(device)
+
+    sigreg_reg: SIGRegRegularizer | None = None
+    if cfg.anti_collapse in ("sigreg", "sadl_sigreg"):
+        eff_sw = cfg.sigreg_weight * 0.5 if cfg.anti_collapse == "sadl_sigreg" else cfg.sigreg_weight
+        sigreg_reg = SIGRegRegularizer(
+            num_proj=cfg.sigreg_num_proj,
+            weight=eff_sw,
         ).to(device)
 
     X_arr = np.ascontiguousarray(X_unlabeled_jepa, dtype=np.float32)
@@ -202,7 +231,7 @@ def pretrain_tabjepa(
     step = 0
     for epoch in range(cfg.pretrain_epochs):
         ep_jepa = 0.0
-        ep_sadl = 0.0
+        ep_reg = 0.0
         ep_k = 0.0
         ep_q = 0.0
         nb = 0
@@ -259,34 +288,57 @@ def pretrain_tabjepa(
                     z_ctx = ctx_enc(batch, masks=masks_enc)
                     cib_rate = torch.zeros((), device=device)
 
-                if cfg.visible_weight > 0.0:
-                    z_pred_hid, z_pred_vis = predictor.forward_all(z_ctx, masks_enc, masks_pred)
-                else:
-                    z_pred_hid = predictor(z_ctx, masks_enc, masks_pred)
-                    z_pred_vis = None
-
                 h_tgt_f = h_tgt_full.float()
-                if cfg.target_loss == "ln_l1":
+
+                if isinstance(predictor, VarTJEPAPredictor):
+                    mu_hid, logvar_hid, mu_vis = predictor.forward_variational(
+                        z_ctx, masks_enc, masks_pred
+                    )
                     h_tgt_norm = F.layer_norm(h_tgt_f, (cfg.d_model,))
                     h_tgt_hid = gather_tokens(h_tgt_norm, masks_pred)
-                    per_tok_err = (z_pred_hid.float() - h_tgt_hid).abs().mean(dim=-1)
-                    hid_loss = per_tok_err.mean()
-                    if cfg.visible_weight > 0.0 and z_pred_vis is not None:
+                    sq_err = (mu_hid.float() - h_tgt_hid).square()
+                    var_p = logvar_hid.float().exp()
+                    nll = 0.5 * (sq_err / var_p + logvar_hid.float())
+                    per_tok_err = (nll * var_p.detach().pow(0.5)).mean(dim=-1)
+                    hid_loss = per_tok_err.mean() + 0.01 * logvar_hid.float().square().mean()
+                    if cfg.visible_weight > 0.0:
                         h_tgt_vis = gather_tokens(h_tgt_norm, masks_enc).repeat(
                             len(masks_pred), 1, 1
                         )
-                        vis_loss = F.l1_loss(z_pred_vis.float(), h_tgt_vis)
+                        vis_loss = F.l1_loss(mu_vis.float(), h_tgt_vis)
                     else:
                         vis_loss = torch.zeros((), device=device)
+                    z_pred_hid = mu_hid
                 else:
-                    h_tgt_hid = gather_tokens(h_tgt_f, masks_pred)
-                    per_tok_err = (z_pred_hid.float() - h_tgt_hid).square().mean(dim=-1)
-                    hid_loss = per_tok_err.mean()
-                    if cfg.visible_weight > 0.0 and z_pred_vis is not None:
-                        h_tgt_vis = gather_tokens(h_tgt_f, masks_enc).repeat(len(masks_pred), 1, 1)
-                        vis_loss = F.mse_loss(z_pred_vis.float(), h_tgt_vis)
+                    if cfg.visible_weight > 0.0:
+                        z_pred_hid, z_pred_vis = predictor.forward_all(z_ctx, masks_enc, masks_pred)
                     else:
-                        vis_loss = torch.zeros((), device=device)
+                        z_pred_hid = predictor(z_ctx, masks_enc, masks_pred)
+                        z_pred_vis = None
+
+                    if cfg.target_loss == "ln_l1":
+                        h_tgt_norm = F.layer_norm(h_tgt_f, (cfg.d_model,))
+                        h_tgt_hid = gather_tokens(h_tgt_norm, masks_pred)
+                        per_tok_err = (z_pred_hid.float() - h_tgt_hid).abs().mean(dim=-1)
+                        hid_loss = per_tok_err.mean()
+                        if cfg.visible_weight > 0.0 and z_pred_vis is not None:
+                            h_tgt_vis = gather_tokens(h_tgt_norm, masks_enc).repeat(
+                                len(masks_pred), 1, 1
+                            )
+                            vis_loss = F.l1_loss(z_pred_vis.float(), h_tgt_vis)
+                        else:
+                            vis_loss = torch.zeros((), device=device)
+                    else:
+                        h_tgt_hid = gather_tokens(h_tgt_f, masks_pred)
+                        per_tok_err = (z_pred_hid.float() - h_tgt_hid).square().mean(dim=-1)
+                        hid_loss = per_tok_err.mean()
+                        if cfg.visible_weight > 0.0 and z_pred_vis is not None:
+                            h_tgt_vis = gather_tokens(h_tgt_f, masks_enc).repeat(
+                                len(masks_pred), 1, 1
+                            )
+                            vis_loss = F.mse_loss(z_pred_vis.float(), h_tgt_vis)
+                        else:
+                            vis_loss = torch.zeros((), device=device)
 
                 jepa_loss = hid_loss + cfg.visible_weight * vis_loss
 
@@ -327,9 +379,9 @@ def pretrain_tabjepa(
                     else torch.zeros((), device=device)
                 )
 
-                # Full unmasked view for SADL
+                # Full unmasked view for SADL and/or SIGReg
                 h_full = z_full = None
-                if sadl_reg is not None:
+                if sadl_reg is not None or sigreg_reg is not None:
                     sb = cfg.sadl_full_batch_size
                     fb = batch[:sb] if (sb > 0 and sb < len(batch)) else batch
                     z_full, h_full = ctx_enc(fb, masks=None, return_h=True)
@@ -342,13 +394,19 @@ def pretrain_tabjepa(
             if cib_gate is not None:
                 total_loss = total_loss + cfg.cib_beta * cib_rate
 
+            reg_val = 0.0
+            sadl_out = None
             if sadl_reg is not None and h_full is not None and z_full is not None:
                 sadl_out = sadl_reg(
                     h_full, z_full, demand_only=(cfg.anti_collapse == "visreg")
                 )
                 total_loss = total_loss + sadl_out["loss"]
-            else:
-                sadl_out = None
+                reg_val += float(sadl_out["loss"].detach().item())
+
+            if sigreg_reg is not None and z_full is not None:
+                sig_loss = sigreg_reg(z_full)
+                total_loss = total_loss + sig_loss
+                reg_val += float(sig_loss.detach().item())
 
             if not torch.isfinite(total_loss):
                 raise FloatingPointError(
@@ -369,8 +427,8 @@ def pretrain_tabjepa(
                 torch._foreach_add_(tgt_params_data, ctx_params_data, alpha=1.0 - m_ema)
 
             ep_jepa += float(jepa_loss.detach().item())
+            ep_reg += reg_val
             if sadl_out is not None:
-                ep_sadl += float(sadl_out["loss"].detach().item())
                 ep_k += float(sadl_out["supply_k"].item())
                 ep_q += float(sadl_out["demand_q"].item())
             nb += 1
@@ -379,7 +437,8 @@ def pretrain_tabjepa(
         row = {
             "epoch": float(epoch + 1),
             "jepa_loss": ep_jepa / max(1, nb),
-            "sadl_loss": ep_sadl / max(1, nb),
+            "reg_loss": ep_reg / max(1, nb),
+            "sadl_loss": ep_reg / max(1, nb),
             "supply_k": ep_k / max(1, nb),
             "demand_q": ep_q / max(1, nb),
         }
@@ -387,8 +446,7 @@ def pretrain_tabjepa(
         if verbose and ((epoch + 1) % max(1, cfg.pretrain_epochs // 5) == 0 or epoch == 0):
             print(
                 f"  [Pretrain {epoch + 1:3d}/{cfg.pretrain_epochs}] "
-                f"jepa={row['jepa_loss']:.4f} | sadl={row['sadl_loss']:.4f} | "
-                f"k={row['supply_k']:.2f} q={row['demand_q']:.2f}",
+                f"jepa={row['jepa_loss']:.4f} | reg({cfg.anti_collapse})={row['reg_loss']:.4f}",
                 flush=True,
             )
 

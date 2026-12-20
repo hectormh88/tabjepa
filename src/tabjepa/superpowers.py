@@ -15,8 +15,14 @@ import scipy.sparse as sp
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from scipy.optimize import minimize_scalar
 
-from tabjepa.architecture import TabularJEPAEncoder, TabularJEPAPredictor, gather_tokens
+from tabjepa.architecture import (
+    TabularJEPAEncoder,
+    TabularJEPAPredictor,
+    VarTJEPAPredictor,
+    gather_tokens,
+)
 from tabjepa.pretrain import extract_embeddings, set_all_seeds
 
 
@@ -165,9 +171,17 @@ class JEPALocOODDetector:
                 m_enc = torch.from_numpy(ctx_pos).to(device).unsqueeze(0).expand(B, -1)
                 m_prd = torch.from_numpy(tgt_pos).to(device).unsqueeze(0).expand(B, -1)
                 z_ctx = ctx_enc(xb, masks=[m_enc]).float()
-                z_pred = predictor(z_ctx, [m_enc], [m_prd]).float()
                 h_true = gather_tokens(h_tgt_ln, [m_prd])
-                row_err += (z_pred - h_true).abs().mean(dim=(1, 2))
+                if isinstance(predictor, VarTJEPAPredictor):
+                    mu_h, lv_h, _ = predictor.forward_variational(z_ctx, [m_enc], [m_prd])
+                    nll = 0.5 * (
+                        (h_true - mu_h.float()).square() * torch.exp(-lv_h.float())
+                        + lv_h.float()
+                    )
+                    row_err += nll.mean(dim=(1, 2))
+                else:
+                    z_pred = predictor(z_ctx, [m_enc], [m_prd]).float()
+                    row_err += (z_pred - h_true).abs().mean(dim=(1, 2))
             scores[st : st + B] = (row_err / len(self.splits_)).cpu().numpy()
         return scores
 
@@ -541,3 +555,83 @@ def compute_column_diagnostics(
             row["importance"] = float(importances[c])
         rows.append(row)
     return rows
+
+
+# =============================================================================
+# Post-hoc Calibration (Temperature Scaling) & Split Conformal Prediction
+# =============================================================================
+
+
+def compute_ece(probs: np.ndarray, y_true: np.ndarray, n_bins: int = 15) -> float:
+    """Expected Calibration Error (lower is better)."""
+    conf = probs.max(axis=1)
+    pred = probs.argmax(axis=1)
+    acc = (pred == y_true).astype(np.float64)
+    edges = np.linspace(0.0, 1.0, n_bins + 1)
+    ece = 0.0
+    n = max(1, len(y_true))
+    for b in range(n_bins):
+        lo, hi = edges[b], edges[b + 1]
+        m = (conf > lo) & (conf <= hi) if b > 0 else (conf >= lo) & (conf <= hi)
+        if m.any():
+            ece += (float(m.sum()) / float(n)) * abs(float(acc[m].mean()) - float(conf[m].mean()))
+    return float(ece)
+
+
+def fit_temperature_scaling(probs_val: np.ndarray, y_val: np.ndarray) -> float:
+    """Fit optimal temperature `T > 0` minimizing validation NLL on probability predictions."""
+    if len(y_val) < 8:
+        return 1.0
+    p = np.clip(probs_val.astype(np.float64), 1e-7, 1.0 - 1e-7)
+    logits = np.log(p)
+    y_i = y_val.astype(np.int64)
+
+    def _nll(log_t: float) -> float:
+        t = math.exp(log_t)
+        s = logits / t
+        s = s - s.max(axis=1, keepdims=True)
+        ls = s - np.log(np.exp(s).sum(axis=1, keepdims=True))
+        return float(-ls[np.arange(len(y_i)), y_i].mean())
+
+    res = minimize_scalar(_nll, bounds=(-2.5, 2.5), method="bounded")
+    return float(math.exp(float(res.x)))
+
+
+def apply_temperature(probs: np.ndarray, temperature: float) -> np.ndarray:
+    """Apply post-hoc temperature scaling to probability array `[N, C]`."""
+    if abs(float(temperature) - 1.0) < 1e-6:
+        return probs.astype(np.float32, copy=False)
+    p = np.clip(probs.astype(np.float64), 1e-7, 1.0 - 1e-7)
+    s = np.log(p) / max(1e-4, float(temperature))
+    s = s - s.max(axis=1, keepdims=True)
+    e = np.exp(s)
+    return (e / e.sum(axis=1, keepdims=True)).astype(np.float32)
+
+
+def conformal_quantile(scores: np.ndarray, alpha: float) -> float:
+    """Exact finite-sample split conformal quantile at miscoverage level `alpha`."""
+    if not (0.0 < alpha < 1.0):
+        raise ValueError(f"alpha must be in (0, 1), got {alpha}")
+    n = len(scores)
+    if n == 0:
+        return 0.0
+    level = min(1.0, math.ceil((n + 1) * (1.0 - alpha)) / float(n))
+    return float(np.quantile(scores, level, method="higher"))
+
+
+def compute_conformal_reg_scores(
+    y_val: np.ndarray, y_hat_val: np.ndarray, std_val: np.ndarray | None = None
+) -> np.ndarray:
+    """Nonconformity scores `|y - y_hat| / std` (adaptive) or `|y - y_hat|`."""
+    res = np.abs(y_val.astype(np.float64) - y_hat_val.astype(np.float64))
+    if std_val is not None:
+        return (res / np.maximum(std_val.astype(np.float64), 1e-4)).astype(np.float32)
+    return res.astype(np.float32)
+
+
+def compute_conformal_cls_scores(probs_val: np.ndarray, y_val: np.ndarray) -> np.ndarray:
+    """LAC (Least Ambiguous Classifier) nonconformity scores `1 - p(y_true)`."""
+    y_i = y_val.astype(np.int64)
+    p_true = probs_val[np.arange(len(y_i)), y_i]
+    return (1.0 - p_true).astype(np.float32)
+
