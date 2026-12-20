@@ -1,0 +1,62 @@
+"""Showcase of TabJEPA's 4 native superpowers beyond XGBoost."""
+
+from __future__ import annotations
+
+import numpy as np
+from sklearn.metrics import accuracy_score, roc_auc_score
+
+from tabjepa import TabJEPAClassifier
+
+
+def main() -> None:
+    rng = np.random.default_rng(42)
+    n, d = 3000, 16
+    factors = rng.normal(size=(n, 5)).astype(np.float32)
+    W = rng.normal(size=(5, d)).astype(np.float32)
+    X = factors @ W + 0.15 * rng.normal(size=(n, d)).astype(np.float32)
+    y = ((factors[:, 0] * factors[:, 1] + 0.5 * factors[:, 2]) > 0.0).astype(np.int64)
+
+    # 1) Semi-supervised learning: only 300 labeled rows + 2,100 unlabeled rows
+    X_lab, y_lab = X[:300], y[:300]
+    X_unlab = X[300:2400]
+    X_test, y_test = X[2400:], y[2400:]
+
+    model = TabJEPAClassifier(
+        preset="fast",
+        readout="auto",
+        missing_strategy="latent",
+        random_state=42,
+    )
+    model.fit(X_lab, y_lab, X_unlabeled=X_unlab)
+    print(model.explain_config())
+    print(f"\n[Clean Test] Accuracy: {accuracy_score(y_test, model.predict(X_test)) * 100:.2f}%")
+
+    # 2) Unexpected 40% missing features at inference (zero retraining!)
+    X_miss = X_test.copy()
+    X_miss[rng.random(X_miss.shape) < 0.40] = np.nan
+    print(
+        f"[40% Missing NaNs, Latent Imputation] Accuracy: "
+        f"{accuracy_score(y_test, model.predict(X_miss)) * 100:.2f}%"
+    )
+
+    # 3) Zero-label OOD / corruption detection (JEPA-Loc)
+    X_corrupt = X_test.copy()
+    X_corrupt[:, :6] += 2.5
+    s_clean = model.ood_score(X_test)
+    s_corrupt = model.ood_score(X_corrupt)
+    y_ood = np.concatenate([np.zeros(len(s_clean)), np.ones(len(s_corrupt))])
+    print(
+        f"[Zero-Label OOD Detection] ROC-AUC: "
+        f"{roc_auc_score(y_ood, np.concatenate([s_clean, s_corrupt])):.4f}"
+    )
+
+    # 4) Self-sparsifying S²-JEPA embeddings & exact nearest-neighbor search
+    model.fit_sparse_index(X[:2400], target_sparsity=0.90)
+    S_csr = model.encode(X_test, sparse=True, as_csr=True)
+    sparsity = 1.0 - S_csr.nnz / (S_csr.shape[0] * S_csr.shape[1])
+    indices, similarities = model.search(X_test[:5], k=5)
+    print(f"[S²-JEPA Sparse Index] Sparsity: {sparsity * 100:.1f}% zeros | Top-5 sims row 0: {similarities[0].round(3)}")
+
+
+if __name__ == "__main__":
+    main()

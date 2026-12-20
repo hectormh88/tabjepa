@@ -1,0 +1,60 @@
+tabjepa
+Copyright 2026 Héctor Martínez
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This library is a clean-room PyTorch implementation inspired by and building
+upon the following open-source projects, benchmarks, and scientific papers:
+
+1. T-JEPA (Tabular Joint-Embedding Predictive Architecture)
+   Melo et al., "T-JEPA: Augmentation-Free Self-Supervised Learning for Tabular Data"
+   (ICLR 2025, arXiv:2410.05016)
+   Repository: https://github.com/jose-melo/t-jepa (MIT License)
+
+2. SADL (Supply And Demand Loss)
+   Sun et al., "SADL: On the Demand-Supply Geometry of Representation Collapse"
+   (arXiv:2611.21596)
+   Repository: https://github.com/zju3dv/SADL (MIT License)
+
+3. 360°-JEPA (Parameter-free Target LayerNorm + L1 & Visible Token Supervision)
+   Zhang et al., "360°-JEPA: Latent Prediction Is All You Need"
+   (arXiv:2612.22573)
+   Repository: https://github.com/DeepCybo-PhysAI/360-JEPA (MIT License)
+
+4. T-JEPA + SADL Benchmark (Empirical 193-run Tabular Study & T/d Phase Law)
+   Martínez, "t-jepa-sadl-benchmark"
+   Repository: https://github.com/hectormh88/t-jepa-sadl-benchmark (Apache-2.0 License)
+
+5. CARE (Corrective Attribute Recovery via Error)
+   Kappiyath, Zhu, Yin, "Mitigating Feature Suppression in JEPA through Temporal
+   Discrimination and Difficulty Prediction" (arXiv:2612.16728)
+
+6. SphereShift-JEPA (Difficulty-Guided Masking)
+   "SphereShift-JEPA: Difficulty-Guided Spherical Mask Shifting for Panoramic
+   Representation Learning" (arXiv:2612.24306)
+
+7. CIB-JEPA (Context-Level Information Bottleneck)
+   "Compress the Observation, Not the Representation: Context-Level Information
+   Bottleneck for JEPA" (arXiv:2612.26729)
+
+8. Why JEPA and LeJEPA Can Fail at Every Global Optimum (Fixed-Target Antidote)
+   Chen, "Why JEPA and LeJEPA Can Fail at Every Global Optimum: A Mathematical
+   Impossibility Result for Predictive Representation Learning" (arXiv:2612.26987)
+   Repository: https://github.com/jsmy-CTH/why-jepa-can-fail
+
+9. JEPA-Loc (Zero-Label Predictive Inconsistency Anomaly Detection)
+   "Localizing Temporal Errors in AI-Generated Videos via JEPA Predictive
+   Inconsistency" (arXiv:2612.05238)
+
+10. S²-JEPA (Curvature-Paced Self-Sparsifying JEPA Representations)
+    Venkatraman et al., "Self-Sparsifying Representations in Joint-Embedding
+    Predictive Architectures" (ICLR 2027, arXiv:2612.29447)
+    Repository: https://github.com/mbzuai-oryx/S2-JEPA (Apache-2.0 License)
+
+11. LP-FT (Linear Probing then Fine-Tuning)
+    Kumar et al., "Fine-Tuning can Distort Pretrained Features and Underperform
+    Out-of-Distribution" (ICLR 2022, arXiv:2202.10054)
+
+Development Transparency:
+Parts of the engineering, benchmarking, and test suite for tabjepa were
+developed with assistance from Gemini 4 Neon via Google Antigravity.

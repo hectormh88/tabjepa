@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tabjepa"
+version = "0.1.0"
+description = "Self-supervised Tabular Joint-Embedding Predictive Architecture (T-JEPA + SADL) with XGBoost-style API, native missing-value latent imputation, zero-label OOD detection, and self-sparsifying retrieval codes."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Héctor Martínez" }]
+requires-python = ">=3.10"
+keywords = [
+    "tabular",
+    "deep-learning",
+    "jepa",
+    "self-supervised-learning",
+    "sadl",
+    "ood-detection",
+    "scikit-learn",
+    "xgboost-alternative",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "torch>=2.4.0",
+    "numpy>=1.26.0",
+    "scipy>=1.13.0",
+    "scikit-learn>=1.5.0",
+]
+
+[project.optional-dependencies]
+pandas = ["pandas>=2.0.0"]
+xgb = ["xgboost>=2.0.0"]
+all = ["pandas>=2.0.0", "xgboost>=2.0.0"]
+dev = [
+    "pytest>=8.0.0",
+    "pandas>=2.0.0",
+    "xgboost>=2.0.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tabjepa"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"
