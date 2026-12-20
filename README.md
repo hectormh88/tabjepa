@@ -2,9 +2,10 @@
 
 **Self-supervised Tabular Joint-Embedding Predictive Architecture (`T-JEPA + SADL`) with an XGBoost / scikit-learn API — plus native capabilities gradient-boosted trees cannot offer.**
 
+[![PyPI](https://img.shields.io/pypi/v/tabjepa.svg)](https://pypi.org/project/tabjepa/)
 [![CI](https://github.com/hectormh88/tabjepa/actions/workflows/ci.yml/badge.svg)](https://github.com/hectormh88/tabjepa/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](pyproject.toml)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/hectormh88/tabjepa/blob/main/LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://github.com/hectormh88/tabjepa/blob/main/pyproject.toml)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.4%2B-ee4c2c.svg)](https://pytorch.org)
 
 `tabjepa` distills empirical laws discovered across **255+ controlled tabular JEPA experiments** ([`t-jepa-sadl-benchmark`](https://github.com/hectormh88/t-jepa-sadl-benchmark)) and late-2026 JEPA research (`SADL`, `360°-JEPA`, `CARE`, `SphereShift-JEPA`, `CIB-JEPA`, `JEPA-Loc`, `S²-JEPA`) into a clean, modular PyTorch library designed to **rival XGBoost & LightGBM in accuracy while adding native self-supervised superpowers**:
@@ -14,7 +15,7 @@
 3. **Zero-label OOD & structural column diagnostics (`ood_score()`, `column_diagnostics()`):** Uses `JEPA-Loc` latent predictive inconsistency to flag covariate shift and cross-column corruption (`0.858` vs. `0.552` XGBoost on Adult `ColSwap`) and score per-column structural predictability before seeing a single label.
 4. **Self-sparsifying embeddings & similarity search (`S²-JEPA`):** Produces ~90–95% sparse CSR row vectors for exact nearest-neighbor retrieval, lookalike search, and tabular RAG.
 
-![TabJEPA 9-Dataset Benchmark vs. XGBoost & LightGBM](docs/figures/tabjepa_benchmark_9datasets.png)
+![TabJEPA 9-Dataset Benchmark vs. XGBoost & LightGBM](https://raw.githubusercontent.com/hectormh88/tabjepa/main/docs/figures/tabjepa_benchmark_9datasets.png)
 
 ---
 
@@ -22,20 +23,26 @@
 
 ```bash
 # Core library (PyTorch + NumPy + SciPy + scikit-learn)
-pip install -e .
+pip install tabjepa
 
 # With pandas DataFrame support and optional Hybrid JEPA-Boost (XGBoost) readout
-pip install -e ".[all]"
-
-# With dev + benchmark suite dependencies (pytest, lightgbm, matplotlib)
-pip install -e ".[dev,bench]"
+pip install "tabjepa[all]"
 ```
 
 With [`uv`](https://docs.astral.sh/uv/):
 
 ```bash
-uv venv
-uv pip install -e ".[dev]"
+uv add tabjepa
+# Or with pandas + xgboost extras:
+uv add "tabjepa[all]"
+```
+
+From source (development & benchmarks):
+
+```bash
+git clone https://github.com/hectormh88/tabjepa.git
+cd tabjepa
+uv venv && uv pip install -e ".[dev,bench]"
 ```
 
 ---
@@ -115,7 +122,7 @@ Need automated search over pretraining objectives as well? Use `model.auto_tune(
 
 ## Live Benchmark Results — 9 Real-World Datasets (6 Standard + 3 Unseen OpenML)
 
-All numbers below were produced directly by running `tabjepa` v0.1.0 (`preset="auto"`, `readout="auto"`, **zero manual hyperparameter tuning**) against XGBoost and LightGBM on identical train/val/test splits (`seed=0`, see [`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py)):
+All numbers below were produced directly by running `tabjepa` v0.1.0 (`preset="auto"`, `readout="auto"`, **zero manual hyperparameter tuning**) against XGBoost and LightGBM on identical train/val/test splits (`seed=0`, see [`benchmarks/run_benchmarks.py`](https://github.com/hectormh88/tabjepa/blob/main/benchmarks/run_benchmarks.py)):
 
 | Suite | Dataset (Task, Schema) | `auto` Recipe | **TabJEPA (pure)** | **TabJEPA Hybrid** *(+`fit_head`)* | **XGBoost** | **LightGBM** | **40% Missing (`TabJEPA` vs. `XGB-NaN`)** |
 |---|---|---|---:|---:|---:|---:|---:|
@@ -148,7 +155,7 @@ All numbers below were produced directly by running `tabjepa` v0.1.0 (`preset="a
 
 ## Scientific Foundations & Acknowledgments
 
-`tabjepa` is a clean-room PyTorch library building on ideas from the following open-source repositories and papers (see [`NOTICE`](NOTICE) for full attributions):
+`tabjepa` is a clean-room PyTorch library building on ideas from the following open-source repositories and papers (see [`NOTICE`](https://github.com/hectormh88/tabjepa/blob/main/NOTICE) for full attributions):
 
 * **T-JEPA:** Melo et al., *"T-JEPA: Augmentation-Free Self-Supervised Learning for Tabular Data"* (ICLR 2025, [arXiv:2410.05016](https://arxiv.org/abs/2410.05016), [`jose-melo/t-jepa`](https://github.com/jose-melo/t-jepa), MIT).
 * **SADL:** Sun et al., *"SADL: On the Demand-Supply Geometry of Representation Collapse"* ([arXiv:2611.21596](https://arxiv.org/abs/2611.21596), [`zju3dv/SADL`](https://github.com/zju3dv/SADL), MIT).
@@ -166,6 +173,6 @@ All numbers below were produced directly by running `tabjepa` v0.1.0 (`preset="a
 
 ## License & Transparency
 
-Licensed under the **Apache License 2.0** (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE)).
+Licensed under the **Apache License 2.0** (see [`LICENSE`](https://github.com/hectormh88/tabjepa/blob/main/LICENSE) and [`NOTICE`](https://github.com/hectormh88/tabjepa/blob/main/NOTICE)).
 
 > **AI-Assisted Development Note:** This library, its experimental protocol, and its verification suite were designed and developed with assistance from **Gemini 4 Neon** via **Google Antigravity**. All empirical benchmarks, numerical invariants, and unit tests were executed and verified locally on real datasets.

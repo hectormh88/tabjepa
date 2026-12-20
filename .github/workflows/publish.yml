@@ -1,0 +1,84 @@
+name: Publish to PyPI
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build & Verify Wheel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Lint with ruff
+        run: uvx ruff check src tests examples benchmarks
+
+      - name: Build sdist and wheel
+        run: uv build
+
+      - name: Validate distributions with twine
+        run: uvx twine check --strict dist/*
+
+      - name: Verify py.typed & run pytest against built wheel (CPU)
+        run: |
+          uv venv --python 3.12 .verify-venv
+          uv pip install --python .verify-venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu
+          uv pip install --python .verify-venv/bin/python dist/*.whl
+          uv pip install --python .verify-venv/bin/python pandas xgboost pytest
+          .verify-venv/bin/python -c "import pathlib, tabjepa; p = pathlib.Path(tabjepa.__file__).parent / 'py.typed'; assert p.exists(), 'Missing py.typed in wheel!'; print('Verified wheel:', tabjepa.__version__, p)"
+          .verify-venv/bin/pytest -v
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist-artifacts
+          path: dist/
+
+  publish-pypi:
+    name: Publish to PyPI (OIDC)
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/tabjepa
+    permissions:
+      id-token: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: dist-artifacts
+          path: dist/
+
+      - name: Publish distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+  attach-release-assets:
+    name: Attach Wheel & Sdist to GitHub Release
+    if: github.event_name == 'release'
+    needs: publish-pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: dist-artifacts
+          path: dist/
+
+      - name: Upload dist assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/* --clobber
