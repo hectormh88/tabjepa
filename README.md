@@ -1,17 +1,19 @@
 # `tabjepa`
 
-**Self-supervised Tabular Joint-Embedding Predictive Architecture (`T-JEPA + SADL`) with an XGBoost / scikit-learn API — plus four native capabilities decision trees cannot offer.**
+**Self-supervised Tabular Joint-Embedding Predictive Architecture (`T-JEPA + SADL`) with an XGBoost / scikit-learn API — plus native capabilities gradient-boosted trees cannot offer.**
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](pyproject.toml)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.4%2B-ee4c2c.svg)](https://pytorch.org)
 
-`tabjepa` distills the empirical laws discovered across **255 controlled tabular JEPA experiments** (see [`t-jepa-sadl-benchmark`](https://github.com/hectormh88/t-jepa-sadl-benchmark)) and late-2026 JEPA research (`SADL`, `360°-JEPA`, `CARE`, `SphereShift-JEPA`, `CIB-JEPA`, `JEPA-Loc`, `S²-JEPA`) into a clean, modular Python library designed to **rival XGBoost in accuracy while adding native self-supervised superpowers**:
+`tabjepa` distills empirical laws discovered across **255+ controlled tabular JEPA experiments** ([`t-jepa-sadl-benchmark`](https://github.com/hectormh88/t-jepa-sadl-benchmark)) and late-2026 JEPA research (`SADL`, `360°-JEPA`, `CARE`, `SphereShift-JEPA`, `CIB-JEPA`, `JEPA-Loc`, `S²-JEPA`) into a clean, modular PyTorch library designed to **rival XGBoost & LightGBM in accuracy while adding native self-supervised superpowers**:
 
-1. **Semi-supervised learning (`X_unlabeled`):** Pretrain on millions of unlabeled rows and fine-tune on small labeled subsets.
-2. **Native missing-value latent imputation:** When features drop out unexpectedly at inference (`NaN`), the pretrained JEPA predictor imputes missing column latents directly without retraining — avoiding `XGBoost-NaN`'s collapse (`+46.9 pp` on Adult at 60% missingness).
-3. **Zero-label OOD & corruption detection (`model.ood_score(X)`):** Uses `JEPA-Loc` latent predictive inconsistency to flag covariate shift, sensor noise, and cross-column swaps (`0.90–1.00` AUROC where XGBoost uncertainty sits near random `0.38–0.68`).
-4. **Self-sparsifying embeddings & similarity search (`S²-JEPA`):** Produces ~90–94% sparse CSR row vectors (`17×–127×` smaller than dense flat embeddings) for exact nearest-neighbor retrieval, lookalike search, and tabular RAG.
+1. **Reusable semi-supervised pretraining (`pretrain()` → `fit_head()` & `X_unlabeled`):** Pretrain once on unlabeled rows (even with VRAM-safe streaming on large tables), then attach multiple downstream classification or regression heads in seconds via `clone_pretrained().fit_head()`.
+2. **Native missing-value latent imputation:** When features drop out unexpectedly at inference (`NaN`), the pretrained JEPA predictor imputes missing column latents directly without retraining — outperforming `XGBoost-NaN` on **8/9 real datasets** (`+42.5 pp` on Bank Marketing, `+36.7 pp` on Adult, `+11.6 pp` on Credit Default, `2.86×` lower RMSE on Diamonds).
+3. **Zero-label OOD & structural column diagnostics (`ood_score()`, `column_diagnostics()`):** Uses `JEPA-Loc` latent predictive inconsistency to flag covariate shift and cross-column corruption (`0.858` vs. `0.552` XGBoost on Adult `ColSwap`) and score per-column structural predictability before seeing a single label.
+4. **Self-sparsifying embeddings & similarity search (`S²-JEPA`):** Produces ~90–95% sparse CSR row vectors for exact nearest-neighbor retrieval, lookalike search, and tabular RAG.
+
+![TabJEPA 9-Dataset Benchmark vs. XGBoost & LightGBM](docs/figures/tabjepa_benchmark_9datasets.png)
 
 ---
 
@@ -23,6 +25,9 @@ pip install -e .
 
 # With pandas DataFrame support and optional Hybrid JEPA-Boost (XGBoost) readout
 pip install -e ".[all]"
+
+# With dev + benchmark suite dependencies (pytest, lightgbm, matplotlib)
+pip install -e ".[dev,bench]"
 ```
 
 With [`uv`](https://docs.astral.sh/uv/):
@@ -34,70 +39,109 @@ uv pip install -e ".[dev]"
 
 ---
 
-## Quickstart (XGBoost-Style Ergonomics)
+## Quickstart (XGBoost / scikit-learn Ergonomics)
 
 ```python
 from tabjepa import TabJEPAClassifier, TabJEPARegressor
 
-# 1. Familiar fit/predict API with empirical `auto` rules
+# 1. Familiar fit/predict API with transparent empirical `auto` rules
 model = TabJEPAClassifier(
-    preset="auto",           # applies T/d phase law, SADL, target LN+L1, precision parity
+    preset="auto",           # applies T/d phase law, SADL, target LN+L1, CARE, TF32 parity
     readout="auto",          # compares Frozen MLP, fp32 LP-FT, and LP-FT+RawSkip on val
+    class_weight="balanced", # optional class balancing & sample_weight support
 )
 
-# Accepts pandas DataFrames or NumPy arrays, mixed categorical/numerical columns, NaNs,
-# and optional unlabeled rows for self-supervised pretraining:
+# Accepts pandas DataFrames or NumPy arrays, mixed num/cat columns, NaNs, and X_unlabeled:
 model.fit(X_train, y_train, X_unlabeled=X_unlabeled, eval_set=(X_val, y_val))
-
-# Transparent summary of every automatic choice made for your schema:
 print(model.explain_config())
 
-# 2. Standard predictions (handles test-time NaNs natively)
+# 2. Standard predictions + native feature importances (scikit-learn compatible)
 y_pred = model.predict(X_test)
 y_prob = model.predict_proba(X_test)
+importances = model.feature_importances_   # shape (D,), sums to 1.0
 
-# 3. Native JEPA superpowers on the exact same fitted model
+# 3. Native JEPA superpowers on the exact same model
 ood_scores = model.ood_score(X_test)                   # JEPA-Loc zero-label anomaly score
+col_report = model.column_diagnostics(X_test)          # per-column predictability + importance
 sparse_emb = model.encode(X_test, sparse=True)         # S²-JEPA ~92% sparse embeddings
 indices, sims = model.search(X_test, k=10)             # exact cosine similarity retrieval
 
-# 4. Single-file serialization (weights, preprocessor, OOD calibrator, sparse index, TF32 parity)
+# 4. Single-file serialization (weights, preprocessor, importances, OOD, sparse index, TF32 parity)
 model.save_model("my_model.tjepa")
 loaded = TabJEPAClassifier.load_model("my_model.tjepa")
+```
+
+### Multi-Task Pretraining (`pretrain()` once → `fit_head()` many) & `Pipeline`
+
+```python
+from sklearn.model_selection import cross_val_score
+from sklearn.pipeline import Pipeline
+
+# Pretrain once on unlabeled data (zero labels required!)
+backbone = TabJEPAClassifier(preset="auto").pretrain(X_unlabeled)
+anomalies = backbone.ood_score(X_new)  # works before any labels exist
+
+# Reuse the pretrained backbone across multiple downstream tasks in seconds
+clf_churn = backbone.clone_pretrained(TabJEPAClassifier).fit_head(X_tr, y_churn)
+reg_ltv   = backbone.clone_pretrained(TabJEPARegressor).fit_head(X_tr, y_ltv)
+
+# Full scikit-learn Pipeline / cross_val_score / GridSearchCV compatibility
+pipe = Pipeline([("tabjepa", TabJEPAClassifier(preset="fast", readout="frozen_mlp"))])
+scores = cross_val_score(pipe, X, y, cv=3)
 ```
 
 ---
 
 ## Modular Knobs & Empirical `auto` Rules
 
-Because no single self-supervised regularizer is universally optimal across every tabular regime (compact vs. high-dimensional, dense vs. sparse, numeric vs. mixed), `tabjepa` exposes each validated mechanism as an explicit parameter while providing a transparent `preset="auto"` baseline:
+Because no single self-supervised objective is universally optimal across every tabular regime (compact vs. high-dimensional, dense vs. sparse, numeric vs. mixed), `tabjepa` exposes every validated mechanism as a clean parameter alongside a transparent `preset="auto"` resolver:
 
 | Parameter | Options | Empirical `"auto"` Default |
 |---|---|---|
 | `anti_collapse` | `"sadl"`, `"visreg"`, `"none"` | `"sadl"` (`VISReg(eps=1e-12)` + `CanonicalCapacityMatching`, eliminating non-BN Transformer collapse). |
-| `target_loss` | `"ln_l1"`, `"mse"` | `"ln_l1"` (parameter-free `F.layer_norm` + L1; universal variance reduction & sparse rescue). |
+| `target_loss` | `"ln_l1"`, `"mse"` | `"ln_l1"` (parameter-free `F.layer_norm` + L1; variance reduction & sparse rescue). |
 | `visible_weight` | `"auto"` or `float` | `0.5` when $T/d \le 0.25$ (`P2B`), `0.0` when $T/d > 0.25$ (`P2A` — avoids visible-echo contraction). |
-| `feature_suppression` | `"auto"`, `"none"`, `"care"`, `"diff_mask"`, `"cib"`, `"anchor"`, `"care_diff"` | `"care"` on dense numeric tables ($D \ge 16, T/d \le 0.30$), `"none"` on sparse/mixed tables. |
-| `readout` | `"auto"`, `"frozen_mlp"`, `"lp_ft"`, `"lp_ft_skip"`, `"hybrid_xgb"` | Evaluates `frozen_mlp`, pure-`fp32` `lp_ft`, and `lp_ft_skip` (plus `hybrid_xgb` if `include_hybrid_in_auto=True`) on validation after one pretraining run. |
+| `feature_suppression` | `"auto"`, `"none"`, `"care"`, `"diff_mask"`, `"cib"`, `"anchor"`, `"care_diff"` | `"care"` on predominantly numeric dense tables ($\ge 75\%$ num, $D \ge 16$, $T/d \le 0.30$), `"none"` otherwise. |
+| `readout` | `"auto"`, `"frozen_mlp"`, `"lp_ft"`, `"lp_ft_skip"`, `"hybrid_xgb"` | Selects best among `frozen_mlp`, pure-`fp32` `lp_ft`, and `lp_ft_skip` (plus `hybrid_xgb` if `include_hybrid_in_auto=True`) on validation. |
 | `missing_strategy` | `"auto"`, `"latent"`, `"median"` | `"latent"` (in-distribution JEPA predictor imputation) for $D \ge 12$ non-sparse tables, `"median"` otherwise. |
-| `encoder_size` | `"auto"`, `"tiny"`, `"base"` | `"tiny"` (`~67K` params, fast/compact) for small tables or `preset="fast"`; `"base"` (`~1.8M`) otherwise. |
+| `class_weight` | `None`, `"balanced"`, `dict` | `None`; also supports per-row `sample_weight` in `.fit()` and `.fit_head()`. |
+| `encoder_size` | `"auto"`, `"tiny"`, `"base"` | `"tiny"` (`~67K` params) for small tables or `preset="fast"`; `"base"` (`~1.8M`) otherwise. |
+| `vram_stream_threshold_mb` | `float` (default `256.0`) | Streams pinned CPU tensors to GPU automatically when tables exceed the VRAM threshold. |
 
 Need automated search over pretraining objectives as well? Use `model.auto_tune(X, y, time_budget_sec=300)` to benchmark `none`, `care`, `diff_mask`, and `cib` on validation and keep the winner.
 
 ---
 
-## Benchmark Summary (6 Official T-JEPA Datasets)
+## Live Benchmark Results — 9 Real-World Datasets (6 Standard + 3 Unseen OpenML)
 
-Multi-seed reference results from our underlying empirical study ([`t-jepa-sadl-benchmark`](https://github.com/hectormh88/t-jepa-sadl-benchmark) + Phase 3 validation, 3 paired seeds on dense/mixed datasets):
+All numbers below were produced directly by running `tabjepa` v0.1.0 (`preset="auto"`, `readout="auto"`, **zero manual hyperparameter tuning**) against XGBoost and LightGBM on identical train/val/test splits (`seed=0`, see [`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py)):
 
-| Dataset (Metric) | XGBoost | Raw MLP | Scratch Transf. | TabJEPA (`LP-FT / FT+R`) | Hybrid (`JEPA-Boost`) | Zero-Label OOD (`JEPA-Loc` vs. XGB-Unc) |
-|---|---:|---:|---:|---:|---:|---|
-| **Higgs** *(Acc ↑)* | `72.53%` *(AUC 0.803)* | `70.67%` | `52.18%` *(col.)* | **`72.27%`** (`CARE`; `s0`: **`73.14%`**, `AUC 0.811`) | `72.19%` | Drift **`0.982`** / Shift **`1.000`** vs. `0.448 / 0.375` |
-| **Helena** *(100-cls Acc ↑)* | `37.03%` | `36.13%` | `36.40%` | **`37.09%`** *(> XGB! `CIB s0`: **`38.59%`**)* | `36.64%` | Drift **`0.963`** / Shift **`0.996`** vs. `0.644 / 0.667` |
-| **ALOI** *(1000-cls Acc ↑)* | `95.06%` | `96.95%` | `96.73%` | **`96.90%`** *(+1.84 pp > XGB!)* | `92.40%` | `S²-JEPA`: **`127×`** index compression |
-| **Jannis** *(4-cls Acc ↑)* | `71.83%` | `69.95%` | `72.13%` | `70.96%` *(+1.01 pp > Raw)* | `71.59%` *(s0: `72.00%`)* | Drift **`0.894`** / Shift **`0.996`** vs. `0.522 / 0.402` |
-| **Adult** *(Mixed Acc ↑)* | `87.14%` | `85.47%` | `85.79%` | `85.84%` *(60% miss: **`80.75%`** vs. `33.9%` XGB-NaN)* | `87.01%` *(CIB s0: **`87.31%`**)* | ColSwap **`0.735`** vs. `0.527` XGB / `0.524` IsoFor |
-| **California** *(RMSE ↓)* | `0.3927` | `0.4674` | `0.4684` | `0.4244` *(1% labels: **`0.617`** < `0.626` XGB)* | `0.3991` *(DiffMask s0: **`0.3927`**)* | `S²-JEPA` kNN: **`0.508`** < `0.555` Raw (`17×` smaller) |
+| Suite | Dataset (Task, Schema) | `auto` Recipe | **TabJEPA (pure)** | **TabJEPA Hybrid** *(+`fit_head`)* | **XGBoost** | **LightGBM** | **40% Missing (`TabJEPA` vs. `XGB-NaN`)** |
+|---|---|---|---:|---:|---:|---:|---:|
+| Standard | **Helena** *(100-cls, 27 num)* | `P2B + CARE + lp_ft` | **`38.62%`** | `36.95%` | `36.98%` | `31.99%` | **`12.22%`** vs. `11.12%` *(+1.1 pp)* |
+| Standard | **ALOI** *(1000-cls, 128 num)* | `P2A + lp_ft_skip` | **`96.67%`** | `92.26%` | `95.29%` | `66.07%`* | **`28.86%`** vs. `22.57%` *(+6.3 pp)* |
+| Standard | **Higgs** *(Binary, 24n+4c)* | `P2B + CARE + lp_ft` | **`72.55%`** *(AUC 0.8036)* | `72.49%` | `72.07%` *(0.8026)* | `72.29%` *(0.8027)* | **`61.23%`** vs. `54.06%` *(+7.2 pp)* |
+| Standard | **Jannis** *(4-cls, 54 num)* | `P2A + lp_ft` | `71.50%` *(BalAcc **55.7%**)* | `71.63%` | `71.77%` *(55.2%)* | **`71.85%`** *(55.4%)* | **`54.79%`** vs. `45.32%` *(+9.5 pp)* |
+| Standard | **Adult** *(Binary, 6n+8c)* | `P2B + lp_ft` | `85.71%` | `87.06%` | **`87.12%`** | `86.94%` | **`81.84%`** vs. `45.14%` *(+36.7 pp)* |
+| Standard | **California** *(Reg., 8 num)* | `P2B + frozen_mlp` | `0.4400` *(R² 0.813)* | `0.3941` *(R² 0.850)* | `0.3906` | **`0.3904`** | `2.538` vs. **`1.409`** *(RMSE ↓)* |
+| **Unseen** | **Credit Default** *(23 num, OpenML 42477)* | `P2B + CARE + lp_ft` | **`82.44%`** *(BalAcc **66.0%**)* | `82.11%` *(AUC **0.7620**)* | `82.02%` *(0.7615)* | `82.22%` *(0.7602)* | **`80.38%`** vs. `68.76%` *(+11.6 pp)* |
+| **Unseen** | **Diamonds** *(Reg., 6n+3c, OpenML 42225)* | `P2B + frozen_mlp` | **`564.04`** *(R² 0.9800)* | `563.28` *(R² 0.9801)* | `578.35` *(R² 0.9790)* | **`557.79`** *(R² 0.9805)* | **`2585`** vs. `7387` *(**2.86×** lower RMSE)* |
+| **Unseen** | **Bank Marketing** *(7n+9c, OpenML 1461)* | `P2B + lp_ft` | `90.47%` *(BalAcc **75.0%**)* | `90.93%` *(> XGB!)* | `90.83%` *(BalAcc 72.4%)* | **`91.11%`** *(73.7%)* | **`87.28%`** vs. `44.82%` *(+42.5 pp)* |
+
+*\*Note: On 1000-class `ALOI`, CPU LightGBM was capped at `n_estimators=80, lr=0.10` to keep runtime practical (`65s`); GPU XGBoost ran up to `1000` trees (`285s`).*
+
+**Highlights from the 9-dataset evaluation:**
+- Pure neural `TabJEPA (preset="auto")` **beats XGBoost on 5/9 datasets** (including **2/3 completely unseen OpenML datasets**: `Credit Default` and `Diamonds`) with zero manual tuning.
+- Under **40% random test-time missingness** (zero retraining), `TabJEPA` beats `XGBoost-NaN` on **8/9 datasets** and `LightGBM-NaN` on **7/9 datasets**.
+- Native `feature_importances_` automatically recovered domain-known top drivers on every unseen dataset (`carat` / `x` / `clarity` on Diamonds; `PAY_0` / `LIMIT_BAL` on Credit Default; `duration` / `month` on Bank Marketing; invariant masses `m_bb` / `m_wwbb` / `m_wbb` on Higgs).
+- `S²-JEPA` achieved **`90.2%–94.8%` sparsity** on 7/9 datasets; `JEPA-Loc` reached **`0.8575`** OOD AUROC on Adult `ColSwap` (vs. `0.5518` XGBoost).
+
+### Honest Trade-Offs: When to Use `tabjepa` vs. XGBoost / LightGBM
+
+| Scenario | Recommended Tool | Why |
+|---|---|---|
+| Large dense/multiclass tables, unlabeled data (`X_unlabeled`), multi-task reuse, noisy/missing inference data, OOD monitoring, or tabular retrieval | **`tabjepa`** (pure neural or `hybrid_xgb`) | Self-supervised JEPA+SADL excels on continuous/high-class manifolds, handles 40–60% NaNs gracefully, and provides zero-label OOD + sparse embeddings natively. |
+| Ultra-fast CPU-only training (< 2s) or small clean low-dimensional regression (`D < 12`, zero missingness, no unlabeled data) | **XGBoost / LightGBM** (or `tabjepa` with `readout="hybrid_xgb"`) | GBDTs train in ~0.2–2s on CPU and have an axis-aligned inductive bias that shines on small clean tables like California Housing. |
 
 ---
 

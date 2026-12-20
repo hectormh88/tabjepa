@@ -47,6 +47,12 @@ dev = [
     "pandas>=2.0.0",
     "xgboost>=2.0.0",
 ]
+bench = [
+    "pandas>=2.0.0",
+    "xgboost>=2.0.0",
+    "lightgbm>=4.0.0",
+    "matplotlib>=3.8.0",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tabjepa"]

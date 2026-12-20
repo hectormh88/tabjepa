@@ -105,8 +105,9 @@ class ResolvedConfig:
     sparse_target_sparsity: float = 0.92
     sparse_epochs: int = 20
 
-    # Reproducibility & precision parity (Phase 3 TF32 catch)
+    # Reproducibility, scalability & precision parity
     tf32_matmul_precision: str = "high"
+    vram_stream_threshold_mb: float = 256.0
     rationale: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -158,6 +159,7 @@ def resolve_config(
     sadl_supply_weight: float = 0.05,
     mlp_hidden: int | None = None,
     use_amp_bf16: bool = True,
+    vram_stream_threshold_mb: float = 256.0,
 ) -> ResolvedConfig:
     """Resolve user-provided knobs and empirical `auto` rules into a concrete config."""
     cfg = ResolvedConfig()
@@ -238,6 +240,7 @@ def resolve_config(
     cfg.sadl_full_batch_size = min(256, cfg.batch_size)
     cfg.target_loss = target_loss
     cfg.use_amp_bf16 = bool(use_amp_bf16)
+    cfg.vram_stream_threshold_mb = float(vram_stream_threshold_mb)
 
     # 4) Phase 2 Empirical T/d <= 0.25 Phase-Transition Law for Visible Supervision (P2B)
     if visible_weight == "auto":

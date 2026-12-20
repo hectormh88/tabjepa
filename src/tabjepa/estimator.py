@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import time
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ from tabjepa.readout import (
 from tabjepa.superpowers import (
     JEPALocOODDetector,
     S2SparseIndex,
+    compute_column_diagnostics,
     latent_impute_embeddings,
 )
 
@@ -58,6 +60,7 @@ class BaseTabJEPA(BaseEstimator):
         include_hybrid_in_auto: bool = False,
         missing_strategy: str = "auto",
         cat_features: list[int | str] | None = None,
+        class_weight: str | dict[Any, float] | None = None,
         pretrain_epochs: int | None = None,
         batch_size: int | None = None,
         pretrain_lr: float | None = None,
@@ -66,6 +69,8 @@ class BaseTabJEPA(BaseEstimator):
         mlp_hidden: int | None = None,
         val_fraction: float = 0.15,
         use_amp_bf16: bool = True,
+        compute_importances: bool = True,
+        vram_stream_threshold_mb: float = 256.0,
         device: str = "auto",
         random_state: int = 42,
         verbose: bool = False,
@@ -80,6 +85,7 @@ class BaseTabJEPA(BaseEstimator):
         self.include_hybrid_in_auto = include_hybrid_in_auto
         self.missing_strategy = missing_strategy
         self.cat_features = cat_features
+        self.class_weight = class_weight
         self.pretrain_epochs = pretrain_epochs
         self.batch_size = batch_size
         self.pretrain_lr = pretrain_lr
@@ -88,17 +94,34 @@ class BaseTabJEPA(BaseEstimator):
         self.mlp_hidden = mlp_hidden
         self.val_fraction = val_fraction
         self.use_amp_bf16 = use_amp_bf16
+        self.compute_importances = compute_importances
+        self.vram_stream_threshold_mb = vram_stream_threshold_mb
         self.device = device
         self.random_state = random_state
         self.verbose = verbose
 
+    # ---------------- Internal Split & Weight Helpers ----------------
+
     def _split_train_val(
-        self, X: Any, y: np.ndarray, eval_set: tuple[Any, Any] | None
-    ) -> tuple[Any, np.ndarray, Any, np.ndarray]:
+        self,
+        X: Any,
+        y: np.ndarray,
+        sample_weight: np.ndarray | None,
+        eval_set: tuple[Any, Any] | None,
+    ) -> tuple[Any, np.ndarray, np.ndarray | None, Any, np.ndarray, np.ndarray | None]:
+        y_arr = np.asarray(y).reshape(-1)
+        sw_arr = (
+            np.asarray(sample_weight, dtype=np.float32).reshape(-1)
+            if sample_weight is not None
+            else None
+        )
+        if sw_arr is not None and len(sw_arr) != len(y_arr):
+            raise ValueError(f"sample_weight length {len(sw_arr)} != y length {len(y_arr)}")
+
         if eval_set is not None:
             X_va, y_va = eval_set
-            return X, np.asarray(y), X_va, np.asarray(y_va)
-        y_arr = np.asarray(y)
+            return X, y_arr, sw_arr, X_va, np.asarray(y_va).reshape(-1), None
+
         n = len(y_arr)
         val_size = max(8, int(round(n * self.val_fraction)))
         val_size = min(val_size, max(2, n // 2))
@@ -111,29 +134,399 @@ class BaseTabJEPA(BaseEstimator):
         tr_idx, va_idx = train_test_split(
             idx, test_size=val_size, random_state=self.random_state, stratify=strat
         )
+        sw_tr = sw_arr[tr_idx] if sw_arr is not None else None
+        sw_va = sw_arr[va_idx] if sw_arr is not None else None
         if hasattr(X, "iloc"):
-            return X.iloc[tr_idx], y_arr[tr_idx], X.iloc[va_idx], y_arr[va_idx]
+            return X.iloc[tr_idx], y_arr[tr_idx], sw_tr, X.iloc[va_idx], y_arr[va_idx], sw_va
         X_arr = np.asarray(X)
-        return X_arr[tr_idx], y_arr[tr_idx], X_arr[va_idx], y_arr[va_idx]
+        return X_arr[tr_idx], y_arr[tr_idx], sw_tr, X_arr[va_idx], y_arr[va_idx], sw_va
+
+    def _resolve_sample_weights(
+        self,
+        y_tr_orig: np.ndarray,
+        y_va_orig: np.ndarray,
+        sw_tr: np.ndarray | None,
+        sw_va: np.ndarray | None,
+    ) -> tuple[np.ndarray | None, np.ndarray | None]:
+        if self._task_hint == "regression" or self.class_weight is None:
+            return sw_tr, sw_va
+
+        uniq, cnts = np.unique(y_tr_orig, return_counts=True)
+        n_tr = float(len(y_tr_orig))
+        n_cls = float(len(uniq))
+
+        if self.class_weight == "balanced":
+            cw_map = {cls: n_tr / (n_cls * float(c)) for cls, c in zip(uniq, cnts)}
+        elif isinstance(self.class_weight, dict):
+            cw_map = {cls: float(self.class_weight.get(cls, 1.0)) for cls in uniq}
+        else:
+            raise ValueError(
+                f"class_weight must be None, 'balanced', or dict, got {self.class_weight!r}"
+            )
+
+        w_tr_cls = np.array([cw_map.get(v, 1.0) for v in y_tr_orig], dtype=np.float32)
+        w_va_cls = np.array([cw_map.get(v, 1.0) for v in y_va_orig], dtype=np.float32)
+        out_tr = w_tr_cls * sw_tr if sw_tr is not None else w_tr_cls
+        out_va = w_va_cls * sw_va if sw_va is not None else w_va_cls
+        return out_tr, out_va
+
+    def _build_resolve_kwargs(self, _override_cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+        kw: dict[str, Any] = dict(
+            preset=self.preset,
+            encoder_size=self.encoder_size,
+            anti_collapse=self.anti_collapse,
+            target_loss=self.target_loss,
+            visible_weight=self.visible_weight,
+            feature_suppression=self.feature_suppression,
+            readout=self.readout,
+            missing_strategy=self.missing_strategy,
+            pretrain_epochs=self.pretrain_epochs,
+            batch_size=self.batch_size,
+            pretrain_lr=self.pretrain_lr,
+            sadl_demand_weight=self.sadl_demand_weight,
+            sadl_supply_weight=self.sadl_supply_weight,
+            mlp_hidden=self.mlp_hidden,
+            use_amp_bf16=self.use_amp_bf16,
+            vram_stream_threshold_mb=self.vram_stream_threshold_mb,
+        )
+        if _override_cfg:
+            kw.update(_override_cfg)
+        return kw
+
+    # ---------------- Reusable Unsupervised Pretraining ----------------
+
+    def pretrain(
+        self,
+        X_unlabeled: Any,
+        *,
+        _override_cfg: dict[str, Any] | None = None,
+    ) -> "BaseTabJEPA":
+        """Self-supervised JEPA + SADL pretraining with zero labels.
+
+        Once pretrained, call `.fit_head(X, y)` (or `.clone_pretrained().fit_head(...)`)
+        to train one or multiple downstream tasks in seconds without repeating pretraining.
+        Zero-label superpowers (`.ood_score()`, `.encode()`, `.search()`,
+        `.column_diagnostics()`) work immediately after `.pretrain()`.
+        """
+        dev = _resolve_device(self.device)
+        self.device_ = dev
+
+        pre = TabularPreprocessor(cat_features=self.cat_features)
+        pre.fit(X_unlabeled, y=None, task_type=self._task_hint)
+        self.preprocessor_ = pre
+        self.n_features_in_ = pre.n_features_in_
+        if hasattr(X_unlabeled, "columns"):
+            self.feature_names_in_ = np.asarray(pre.feature_names_, dtype=object)
+
+        X_pre_jepa, _, miss_pre = pre.transform(X_unlabeled)
+        miss_frac = float(miss_pre.mean()) if miss_pre.size > 0 else 0.0
+        X_num_slice = X_pre_jepa[:, pre.num_indices_] if len(pre.num_indices_) > 0 else None
+
+        prof = profile_dataset(
+            X_num=X_num_slice,
+            n_samples=len(X_pre_jepa),
+            n_features=pre.n_features_in_,
+            n_cat=len(pre.cat_indices_),
+            missing_fraction=miss_frac,
+            task_type=self._task_hint,
+            n_classes=1 if self._task_hint == "regression" else 2,
+        )
+        self.profile_: DatasetProfile = prof
+        cfg = resolve_config(prof, **self._build_resolve_kwargs(_override_cfg))
+        self.config_: ResolvedConfig = cfg
+
+        if dev.type == "cuda":
+            torch.set_float32_matmul_precision(cfg.tf32_matmul_precision)
+
+        if self.verbose:
+            print(self.explain_config(fitted_only=False), flush=True)
+
+        pt = pretrain_tabjepa(
+            X_unlabeled_jepa=X_pre_jepa,
+            num_indices=pre.num_indices_,
+            cardinalities=pre.cardinalities_,
+            cfg=cfg,
+            seed=self.random_state,
+            device=dev,
+            verbose=self.verbose,
+        )
+        self.context_encoder_: TabularJEPAEncoder = pt["context_encoder"]
+        self.target_encoder_: TabularJEPAEncoder = pt["target_encoder"]
+        self.predictor_: TabularJEPAPredictor = pt["predictor"]
+        self.pretrain_history_: list[dict[str, float]] = pt["history"]
+        self.pretrain_time_sec_: float = pt["pretrain_time_sec"]
+        self.used_streaming_: bool = bool(pt["used_streaming"])
+
+        # Calibrate token mean/std & OOD on a bounded sample (RAM-safe for 1M+ row tables)
+        rng = np.random.default_rng(self.random_state)
+        if len(X_pre_jepa) > 50_000:
+            stat_x = X_pre_jepa[rng.choice(len(X_pre_jepa), 50_000, replace=False)]
+        else:
+            stat_x = X_pre_jepa
+        emb_stat = extract_embeddings(self.target_encoder_, stat_x, device=dev)
+        self.tok_mu_: np.ndarray = emb_stat.mean(axis=0).astype(np.float32)
+        self.tok_std_: np.ndarray = emb_stat.std(axis=0).clip(min=1e-4).astype(np.float32)
+        self._train_emb_cache_: np.ndarray | None = emb_stat if len(X_pre_jepa) <= 50_000 else None
+
+        self.ood_detector_ = JEPALocOODDetector(
+            n_splits=cfg.ood_n_splits, seed=self.random_state
+        ).fit(
+            self.context_encoder_,
+            self.target_encoder_,
+            self.predictor_,
+            X_pre_jepa,
+            device=dev,
+        )
+        self.sparse_index_: S2SparseIndex | None = None
+        self.is_pretrained_: bool = True
+        self.readout_name_: str | None = None
+        self.readout_model_: Any = None
+        self.readout_val_loss_: float = float("nan")
+        self.readout_leaderboard_: dict[str, float] = {}
+        self.feature_importances_: np.ndarray | None = None
+        return self
+
+    def clone_pretrained(self, target_cls: type["BaseTabJEPA"] | None = None) -> "BaseTabJEPA":
+        """Clone a pretrained backbone (optionally switching Classifier <-> Regressor) for multi-task reuse."""
+        self._check_pretrained()
+        cls = target_cls if target_cls is not None else self.__class__
+        est = cls(**self.get_params())
+        est.device_ = self.device_
+        est.preprocessor_ = copy.deepcopy(self.preprocessor_)
+        est.n_features_in_ = self.n_features_in_
+        if hasattr(self, "feature_names_in_"):
+            est.feature_names_in_ = self.feature_names_in_.copy()
+        est.profile_ = copy.deepcopy(self.profile_)
+        est.config_ = copy.deepcopy(self.config_)
+        est.context_encoder_ = copy.deepcopy(self.context_encoder_)
+        est.target_encoder_ = copy.deepcopy(self.target_encoder_)
+        est.predictor_ = copy.deepcopy(self.predictor_)
+        est.pretrain_history_ = list(self.pretrain_history_)
+        est.pretrain_time_sec_ = self.pretrain_time_sec_
+        est.used_streaming_ = getattr(self, "used_streaming_", False)
+        est.tok_mu_ = self.tok_mu_.copy()
+        est.tok_std_ = self.tok_std_.copy()
+        est._train_emb_cache_ = None
+        est.ood_detector_ = copy.deepcopy(self.ood_detector_)
+        est.sparse_index_ = None
+        est.is_pretrained_ = True
+        est.readout_name_ = None
+        est.readout_model_ = None
+        est.readout_val_loss_ = float("nan")
+        est.readout_leaderboard_ = {}
+        est.feature_importances_ = None
+        return est
+
+    def fit_head(
+        self,
+        X: Any,
+        y: Any,
+        sample_weight: Any | None = None,
+        *,
+        eval_set: tuple[Any, Any] | None = None,
+    ) -> "BaseTabJEPA":
+        """Fit only the downstream readout head on top of an already-pretrained TabJEPA backbone."""
+        self._check_pretrained()
+        dev = self.device_
+        if dev.type == "cuda":
+            torch.set_float32_matmul_precision(self.config_.tf32_matmul_precision)
+
+        X_tr_obj, y_tr_orig, sw_tr, X_va_obj, y_va_orig, sw_va = self._split_train_val(
+            X, np.asarray(y), sample_weight, eval_set
+        )
+        self.preprocessor_.fit_target(y_tr_orig, task_type=self._task_hint)
+        if self.preprocessor_.classes_ is not None:
+            self.classes_ = self.preprocessor_.classes_
+        elif hasattr(self, "classes_"):
+            delattr(self, "classes_")
+
+        X_tr_jepa, X_tr_raw, _ = self.preprocessor_.transform(X_tr_obj)
+        X_va_jepa, X_va_raw, _ = self.preprocessor_.transform(X_va_obj)
+        y_tr = self.preprocessor_.transform_target(y_tr_orig)
+        y_va = self.preprocessor_.transform_target(y_va_orig)
+        w_tr, w_va = self._resolve_sample_weights(y_tr_orig, y_va_orig, sw_tr, sw_va)
+
+        n_classes = len(self.preprocessor_.classes_) if self.preprocessor_.classes_ is not None else 1
+        self.profile_.task_type = self.preprocessor_.task_type_
+        self.profile_.n_classes = int(n_classes)
+        if self.mlp_hidden is None:
+            self.config_.mlp_hidden = 512 if n_classes >= 20 else 256
+
+        emb_tr = extract_embeddings(self.target_encoder_, X_tr_jepa, device=dev)
+        emb_va = extract_embeddings(self.target_encoder_, X_va_jepa, device=dev)
+        self._train_emb_cache_ = emb_tr
+
+        self._fit_readout_stage(
+            X_tr_jepa=X_tr_jepa,
+            X_tr_raw=X_tr_raw,
+            emb_tr=emb_tr,
+            y_tr=y_tr,
+            w_tr=w_tr,
+            X_va_jepa=X_va_jepa,
+            X_va_raw=X_va_raw,
+            emb_va=emb_va,
+            y_va=y_va,
+            w_va=w_va,
+            n_classes=n_classes,
+        )
+        return self
+
+    def _fit_readout_stage(
+        self,
+        *,
+        X_tr_jepa: np.ndarray,
+        X_tr_raw: np.ndarray,
+        emb_tr: np.ndarray,
+        y_tr: np.ndarray,
+        w_tr: np.ndarray | None,
+        X_va_jepa: np.ndarray,
+        X_va_raw: np.ndarray,
+        emb_va: np.ndarray,
+        y_va: np.ndarray,
+        w_va: np.ndarray | None,
+        n_classes: int,
+    ) -> None:
+        cfg = self.config_
+        pre = self.preprocessor_
+        dev = self.device_
+
+        if cfg.readout == "auto":
+            candidates = ["frozen_mlp", "lp_ft", "lp_ft_skip"]
+            if self.include_hybrid_in_auto:
+                try:
+                    import xgboost  # noqa: F401
+
+                    candidates.append("hybrid_xgb")
+                except ImportError:
+                    pass
+        else:
+            candidates = [cfg.readout]
+
+        leaderboard: dict[str, float] = {}
+        best_name = ""
+        best_val = float("inf")
+        best_obj: Any = None
+
+        for cand in candidates:
+            if cand == "frozen_mlp":
+                obj, vl = fit_frozen_mlp(
+                    emb_tr,
+                    y_tr,
+                    emb_va,
+                    y_va,
+                    pre.task_type_,
+                    n_classes,
+                    cfg,
+                    self.random_state,
+                    dev,
+                    sample_weight_tr=w_tr,
+                    sample_weight_va=w_va,
+                )
+            elif cand == "lp_ft":
+                obj, vl = fit_lp_ft(
+                    self.target_encoder_,
+                    X_tr_jepa,
+                    y_tr,
+                    X_va_jepa,
+                    y_va,
+                    pre.task_type_,
+                    n_classes,
+                    cfg,
+                    self.random_state,
+                    dev,
+                    emb_tr_cached=emb_tr,
+                    emb_va_cached=emb_va,
+                    sample_weight_tr=w_tr,
+                    sample_weight_va=w_va,
+                )
+            elif cand == "lp_ft_skip":
+                obj, vl = fit_lp_ft(
+                    self.target_encoder_,
+                    X_tr_jepa,
+                    y_tr,
+                    X_va_jepa,
+                    y_va,
+                    pre.task_type_,
+                    n_classes,
+                    cfg,
+                    self.random_state,
+                    dev,
+                    X_tr_raw=X_tr_raw,
+                    X_va_raw=X_va_raw,
+                    emb_tr_cached=emb_tr,
+                    emb_va_cached=emb_va,
+                    sample_weight_tr=w_tr,
+                    sample_weight_va=w_va,
+                )
+            elif cand == "hybrid_xgb":
+                obj, vl = fit_hybrid_xgb(
+                    emb_tr,
+                    X_tr_raw,
+                    y_tr,
+                    emb_va,
+                    X_va_raw,
+                    y_va,
+                    pre.task_type_,
+                    n_classes,
+                    self.random_state,
+                    use_gpu=(dev.type == "cuda" and n_classes >= 20),
+                    sample_weight_tr=w_tr,
+                    sample_weight_va=w_va,
+                )
+            else:
+                raise ValueError(
+                    f"Unknown readout {cand!r}. Choose from 'auto', 'frozen_mlp', 'lp_ft', 'lp_ft_skip', 'hybrid_xgb'."
+                )
+            leaderboard[cand] = float(vl)
+            if self.verbose:
+                print(f"  [Readout] {cand:12s} | val_loss={vl:.5f}", flush=True)
+            if vl < best_val:
+                best_val = vl
+                best_name = cand
+                best_obj = obj
+
+        self.readout_name_ = best_name
+        self.readout_model_ = best_obj
+        self.readout_val_loss_ = float(best_val)
+        self.readout_leaderboard_ = leaderboard
+
+        if self.compute_importances:
+            self.feature_importances_ = self._compute_feature_importances(
+                X_va_jepa=X_va_jepa,
+                X_va_raw=X_va_raw,
+                y_va=y_va,
+                w_va=w_va,
+            )
+        else:
+            self.feature_importances_ = None
 
     def _fit_core(
         self,
         X: Any,
         y: Any,
+        sample_weight: Any | None = None,
         X_unlabeled: Any | None = None,
         eval_set: tuple[Any, Any] | None = None,
+        reuse_pretrained: bool = False,
         _override_cfg: dict[str, Any] | None = None,
     ) -> "BaseTabJEPA":
+        if reuse_pretrained and getattr(self, "is_pretrained_", False):
+            return self.fit_head(X, y, sample_weight=sample_weight, eval_set=eval_set)
+
         dev = _resolve_device(self.device)
         self.device_ = dev
 
-        X_tr_obj, y_tr_orig, X_va_obj, y_va_orig = self._split_train_val(X, np.asarray(y), eval_set)
+        X_tr_obj, y_tr_orig, sw_tr, X_va_obj, y_va_orig, sw_va = self._split_train_val(
+            X, np.asarray(y), sample_weight, eval_set
+        )
 
-        # Fit leak-free preprocessor strictly on X_train (+ X_unlabeled for feature scaling if provided)
+        # Fit leak-free preprocessor strictly on X_train
         pre = TabularPreprocessor(cat_features=self.cat_features)
         pre.fit(X_tr_obj, y_tr_orig, task_type=self._task_hint)
         self.preprocessor_ = pre
         self.n_features_in_ = pre.n_features_in_
+        if hasattr(X, "columns"):
+            self.feature_names_in_ = np.asarray(pre.feature_names_, dtype=object)
         if pre.classes_ is not None:
             self.classes_ = pre.classes_
 
@@ -141,6 +534,7 @@ class BaseTabJEPA(BaseEstimator):
         X_va_jepa, X_va_raw, _ = pre.transform(X_va_obj)
         y_tr = pre.transform_target(y_tr_orig)
         y_va = pre.transform_target(y_va_orig)
+        w_tr, w_va = self._resolve_sample_weights(y_tr_orig, y_va_orig, sw_tr, sw_va)
 
         if X_unlabeled is not None:
             X_unlab_jepa, _, miss_unlab = pre.transform(X_unlabeled)
@@ -165,29 +559,10 @@ class BaseTabJEPA(BaseEstimator):
             task_type=pre.task_type_,
             n_classes=n_classes,
         )
-        self.profile_: DatasetProfile = prof
+        self.profile_ = prof
 
-        kw = dict(
-            preset=self.preset,
-            encoder_size=self.encoder_size,
-            anti_collapse=self.anti_collapse,
-            target_loss=self.target_loss,
-            visible_weight=self.visible_weight,
-            feature_suppression=self.feature_suppression,
-            readout=self.readout,
-            missing_strategy=self.missing_strategy,
-            pretrain_epochs=self.pretrain_epochs,
-            batch_size=self.batch_size,
-            pretrain_lr=self.pretrain_lr,
-            sadl_demand_weight=self.sadl_demand_weight,
-            sadl_supply_weight=self.sadl_supply_weight,
-            mlp_hidden=self.mlp_hidden,
-            use_amp_bf16=self.use_amp_bf16,
-        )
-        if _override_cfg:
-            kw.update(_override_cfg)
-        cfg = resolve_config(prof, **kw)
-        self.config_: ResolvedConfig = cfg
+        cfg = resolve_config(prof, **self._build_resolve_kwargs(_override_cfg))
+        self.config_ = cfg
 
         if dev.type == "cuda":
             torch.set_float32_matmul_precision(cfg.tf32_matmul_precision)
@@ -205,105 +580,37 @@ class BaseTabJEPA(BaseEstimator):
             device=dev,
             verbose=self.verbose,
         )
-        self.context_encoder_: TabularJEPAEncoder = pt["context_encoder"]
-        self.target_encoder_: TabularJEPAEncoder = pt["target_encoder"]
-        self.predictor_: TabularJEPAPredictor = pt["predictor"]
-        self.pretrain_history_: list[dict[str, float]] = pt["history"]
-        self.pretrain_time_sec_: float = pt["pretrain_time_sec"]
+        self.context_encoder_ = pt["context_encoder"]
+        self.target_encoder_ = pt["target_encoder"]
+        self.predictor_ = pt["predictor"]
+        self.pretrain_history_ = pt["history"]
+        self.pretrain_time_sec_ = pt["pretrain_time_sec"]
+        self.used_streaming_ = bool(pt["used_streaming"])
+        self.is_pretrained_ = True
 
         # 2) Extract clean EMA target_encoder embeddings for readout + latent imputation stats
         emb_tr = extract_embeddings(self.target_encoder_, X_tr_jepa, device=dev)
         emb_va = extract_embeddings(self.target_encoder_, X_va_jepa, device=dev)
-        self.tok_mu_: np.ndarray = emb_tr.mean(axis=0).astype(np.float32)
-        self.tok_std_: np.ndarray = emb_tr.std(axis=0).clip(min=1e-4).astype(np.float32)
+        self.tok_mu_ = emb_tr.mean(axis=0).astype(np.float32)
+        self.tok_std_ = emb_tr.std(axis=0).clip(min=1e-4).astype(np.float32)
         self._train_emb_cache_ = emb_tr
 
-        # 3) Fit downstream readout (or automatic validation tournament when readout='auto')
-        if cfg.readout == "auto":
-            candidates = ["frozen_mlp", "lp_ft", "lp_ft_skip"]
-            if self.include_hybrid_in_auto:
-                try:
-                    import xgboost  # noqa: F401
+        # 3) Fit downstream readout + feature importances
+        self._fit_readout_stage(
+            X_tr_jepa=X_tr_jepa,
+            X_tr_raw=X_tr_raw,
+            emb_tr=emb_tr,
+            y_tr=y_tr,
+            w_tr=w_tr,
+            X_va_jepa=X_va_jepa,
+            X_va_raw=X_va_raw,
+            emb_va=emb_va,
+            y_va=y_va,
+            w_va=w_va,
+            n_classes=n_classes,
+        )
 
-                    candidates.append("hybrid_xgb")
-                except ImportError:
-                    pass
-        else:
-            candidates = [cfg.readout]
-
-        leaderboard: dict[str, float] = {}
-        best_name = ""
-        best_val = float("inf")
-        best_obj: Any = None
-
-        for cand in candidates:
-            if cand == "frozen_mlp":
-                obj, vl = fit_frozen_mlp(
-                    emb_tr, y_tr, emb_va, y_va, pre.task_type_, n_classes, cfg, self.random_state, dev
-                )
-            elif cand == "lp_ft":
-                obj, vl = fit_lp_ft(
-                    self.target_encoder_,
-                    X_tr_jepa,
-                    y_tr,
-                    X_va_jepa,
-                    y_va,
-                    pre.task_type_,
-                    n_classes,
-                    cfg,
-                    self.random_state,
-                    dev,
-                    emb_tr_cached=emb_tr,
-                    emb_va_cached=emb_va,
-                )
-            elif cand == "lp_ft_skip":
-                obj, vl = fit_lp_ft(
-                    self.target_encoder_,
-                    X_tr_jepa,
-                    y_tr,
-                    X_va_jepa,
-                    y_va,
-                    pre.task_type_,
-                    n_classes,
-                    cfg,
-                    self.random_state,
-                    dev,
-                    X_tr_raw=X_tr_raw,
-                    X_va_raw=X_va_raw,
-                    emb_tr_cached=emb_tr,
-                    emb_va_cached=emb_va,
-                )
-            elif cand == "hybrid_xgb":
-                obj, vl = fit_hybrid_xgb(
-                    emb_tr,
-                    X_tr_raw,
-                    y_tr,
-                    emb_va,
-                    X_va_raw,
-                    y_va,
-                    pre.task_type_,
-                    n_classes,
-                    self.random_state,
-                    use_gpu=(dev.type == "cuda" and n_classes >= 20),
-                )
-            else:
-                raise ValueError(
-                    f"Unknown readout {cand!r}. Choose from 'auto', 'frozen_mlp', 'lp_ft', 'lp_ft_skip', 'hybrid_xgb'."
-                )
-            leaderboard[cand] = float(vl)
-            if self.verbose:
-                print(f"  [Readout] {cand:12s} | val_loss={vl:.5f}", flush=True)
-            if vl < best_val:
-                best_val = vl
-                best_name = cand
-                best_obj = obj
-
-        self.readout_name_: str = best_name
-        self.readout_model_: Any = best_obj
-        self.readout_val_loss_: float = float(best_val)
-        self.readout_leaderboard_: dict[str, float] = leaderboard
-
-        # 4) Calibrate zero-label JEPA-Loc OOD detector on clean training data (fast)
+        # 4) Calibrate zero-label JEPA-Loc OOD detector on clean training data
         self.ood_detector_ = JEPALocOODDetector(
             n_splits=cfg.ood_n_splits, seed=self.random_state
         ).fit(
@@ -313,7 +620,7 @@ class BaseTabJEPA(BaseEstimator):
             X_pretrain_jepa,
             device=dev,
         )
-        self.sparse_index_: S2SparseIndex | None = None
+        self.sparse_index_ = None
         return self
 
     def auto_tune(
@@ -321,6 +628,7 @@ class BaseTabJEPA(BaseEstimator):
         X: Any,
         y: Any,
         *,
+        sample_weight: Any | None = None,
         X_unlabeled: Any | None = None,
         eval_set: tuple[Any, Any] | None = None,
         candidates: list[dict[str, Any]] | None = None,
@@ -343,7 +651,14 @@ class BaseTabJEPA(BaseEstimator):
             if idx > 0 and time_budget_sec is not None and (time.perf_counter() - t0) >= time_budget_sec:
                 break
             trial = self.__class__(**self.get_params())
-            trial._fit_core(X, y, X_unlabeled=X_unlabeled, eval_set=eval_set, _override_cfg=ov)
+            trial._fit_core(
+                X,
+                y,
+                sample_weight=sample_weight,
+                X_unlabeled=X_unlabeled,
+                eval_set=eval_set,
+                _override_cfg=ov,
+            )
             vl = trial.readout_val_loss_
             tune_log.append(
                 {
@@ -362,9 +677,19 @@ class BaseTabJEPA(BaseEstimator):
         self.auto_tune_history_ = tune_log
         return self
 
+    # ---------------- Guards & Inference ----------------
+
+    def _check_pretrained(self) -> None:
+        if not getattr(self, "is_pretrained_", False):
+            raise RuntimeError(
+                f"{self.__class__.__name__} is not pretrained yet. Call pretrain() or fit() first."
+            )
+
     def _check_fitted(self) -> None:
-        if not hasattr(self, "readout_model_"):
-            raise RuntimeError(f"{self.__class__.__name__} is not fitted yet. Call fit() first.")
+        if not hasattr(self, "readout_model_") or self.readout_model_ is None:
+            raise RuntimeError(
+                f"{self.__class__.__name__} has no fitted readout head. Call fit() or fit_head() first."
+            )
 
     def _embed_for_inference(
         self, X_jepa: np.ndarray, miss_mask: np.ndarray, encoder: TabularJEPAEncoder
@@ -388,10 +713,9 @@ class BaseTabJEPA(BaseEstimator):
         return extract_embeddings(encoder, X_jepa, device=self.device_)
 
     @torch.inference_mode()
-    def _predict_raw(self, X: Any) -> np.ndarray:
-        self._check_fitted()
-        X_jepa, X_raw, miss_mask = self.preprocessor_.transform(X)
-
+    def _predict_from_prepared(
+        self, X_jepa: np.ndarray, X_raw: np.ndarray, miss_mask: np.ndarray
+    ) -> np.ndarray:
         if self.readout_name_ == "hybrid_xgb":
             assert isinstance(self.readout_model_, HybridXGBReadout)
             emb = self._embed_for_inference(X_jepa, miss_mask, self.target_encoder_)
@@ -414,7 +738,6 @@ class BaseTabJEPA(BaseEstimator):
         self.readout_model_.eval().to(self.device_)
         use_latent_imp = self.config_.missing_strategy == "latent" and bool(miss_mask.any())
         if use_latent_imp:
-            # Impute missing slots using the fine-tuned encoder + JEPA predictor!
             emb = self._embed_for_inference(X_jepa, miss_mask, self.readout_model_.encoder)
             outs = []
             for st in range(0, len(emb), 2048):
@@ -424,7 +747,9 @@ class BaseTabJEPA(BaseEstimator):
                     if self.readout_model_.raw_dim > 0
                     else None
                 )
-                outs.append(self.readout_model_.forward_from_embeddings(zb, xb_r).float().cpu().numpy())
+                outs.append(
+                    self.readout_model_.forward_from_embeddings(zb, xb_r).float().cpu().numpy()
+                )
             return np.concatenate(outs, axis=0)
 
         outs = []
@@ -438,11 +763,97 @@ class BaseTabJEPA(BaseEstimator):
             outs.append(self.readout_model_(xb_j, xb_r).float().cpu().numpy())
         return np.concatenate(outs, axis=0)
 
-    # ---------------- Superpower Public API ----------------
+    def _predict_raw(self, X: Any) -> np.ndarray:
+        self._check_fitted()
+        X_jepa, X_raw, miss_mask = self.preprocessor_.transform(X)
+        return self._predict_from_prepared(X_jepa, X_raw, miss_mask)
+
+    def _eval_loss_from_raw_preds(
+        self, raw: np.ndarray, y_enc: np.ndarray, w: np.ndarray | None
+    ) -> float:
+        task = self.preprocessor_.task_type_
+        weights = w.astype(np.float64) if w is not None else np.ones(len(y_enc), dtype=np.float64)
+        denom = float(weights.sum()) if float(weights.sum()) > 1e-8 else 1.0
+
+        if task == "regression":
+            per_s = (raw.astype(np.float64) - y_enc.astype(np.float64)) ** 2
+        elif task == "binary":
+            if self.readout_name_ == "hybrid_xgb":
+                p1 = np.clip(raw[:, 1].astype(np.float64), 1e-7, 1.0 - 1e-7)
+            else:
+                p1 = 1.0 / (1.0 + np.exp(-np.clip(raw.astype(np.float64), -40.0, 40.0)))
+                p1 = np.clip(p1, 1e-7, 1.0 - 1e-7)
+            yt = y_enc.astype(np.float64)
+            per_s = -(yt * np.log(p1) + (1.0 - yt) * np.log(1.0 - p1))
+        else:  # multiclass
+            if self.readout_name_ == "hybrid_xgb":
+                probs = np.clip(raw.astype(np.float64), 1e-7, 1.0)
+            else:
+                sh = raw.astype(np.float64) - raw.astype(np.float64).max(axis=1, keepdims=True)
+                ex = np.exp(sh)
+                probs = np.clip(ex / ex.sum(axis=1, keepdims=True), 1e-7, 1.0)
+            per_s = -np.log(probs[np.arange(len(y_enc)), y_enc.astype(np.int64)])
+        return float(np.sum(per_s * weights) / denom)
+
+    def _compute_feature_importances(
+        self,
+        X_va_jepa: np.ndarray,
+        X_va_raw: np.ndarray,
+        y_va: np.ndarray,
+        w_va: np.ndarray | None,
+    ) -> np.ndarray:
+        """Fast batched validation permutation importance normalized to sum to 1.0."""
+        D = self.n_features_in_
+        if D == 0 or len(X_va_jepa) < 2:
+            return np.full(D, 1.0 / max(1, D), dtype=np.float32)
+
+        max_rows = 512 if D > 64 else 1024
+        rng = np.random.default_rng(self.random_state + 99_991)
+        if len(X_va_jepa) > max_rows:
+            sel = rng.choice(len(X_va_jepa), size=max_rows, replace=False)
+            Xj = X_va_jepa[sel]
+            Xr = X_va_raw[sel]
+            yv = y_va[sel]
+            wv = w_va[sel] if w_va is not None else None
+        else:
+            Xj = X_va_jepa
+            Xr = X_va_raw
+            yv = y_va
+            wv = w_va
+
+        no_miss = np.zeros_like(Xj, dtype=bool)
+        base_raw = self._predict_from_prepared(Xj, Xr, no_miss)
+        base_loss = self._eval_loss_from_raw_preds(base_raw, yv, wv)
+
+        deltas = np.zeros(D, dtype=np.float64)
+        Xj_work = Xj.copy()
+        Xr_work = Xr.copy()
+        ohe_slices = self.preprocessor_.ohe_slices_
+
+        for c in range(D):
+            perm = rng.permutation(len(Xj))
+            s, e = ohe_slices[c]
+            Xj_work[:, c] = Xj[perm, c]
+            Xr_work[:, s:e] = Xr[perm, s:e]
+
+            p_raw = self._predict_from_prepared(Xj_work, Xr_work, no_miss)
+            p_loss = self._eval_loss_from_raw_preds(p_raw, yv, wv)
+            deltas[c] = max(0.0, p_loss - base_loss)
+
+            # Restore column c in-place
+            Xj_work[:, c] = Xj[:, c]
+            Xr_work[:, s:e] = Xr[:, s:e]
+
+        total = float(deltas.sum())
+        if total > 1e-12:
+            return (deltas / total).astype(np.float32)
+        return np.full(D, 1.0 / max(1, D), dtype=np.float32)
+
+    # ---------------- Superpower & Diagnostics Public API ----------------
 
     def ood_score(self, X: Any, two_sided: bool = False) -> np.ndarray:
         """Zero-label OOD / corruption anomaly score (JEPA-Loc, higher = more anomalous)."""
-        self._check_fitted()
+        self._check_pretrained()
         X_jepa, _, _ = self.preprocessor_.transform(X)
         return self.ood_detector_.score(
             self.context_encoder_,
@@ -451,6 +862,26 @@ class BaseTabJEPA(BaseEstimator):
             X_jepa,
             device=self.device_,
             two_sided=two_sided,
+        )
+
+    def column_diagnostics(self, X: Any, n_splits: int = 8) -> list[dict[str, Any]]:
+        """Zero-label per-column JEPA structural predictability diagnostics (+ importance if fitted)."""
+        self._check_pretrained()
+        X_jepa, _, miss_mask = self.preprocessor_.transform(X)
+        _, raw_to_tok = self.preprocessor_.token_maps(self.config_.n_reg_tokens)
+        return compute_column_diagnostics(
+            ctx_enc=self.context_encoder_,
+            tgt_enc=self.target_encoder_,
+            predictor=self.predictor_,
+            X_jepa=X_jepa,
+            miss_mask=miss_mask,
+            feature_names=self.preprocessor_.feature_names_,
+            cat_indices=self.preprocessor_.cat_indices_,
+            raw_to_tok=raw_to_tok,
+            device=self.device_,
+            importances=getattr(self, "feature_importances_", None),
+            n_splits=n_splits,
+            seed=self.random_state,
         )
 
     def fit_sparse_index(
@@ -462,7 +893,7 @@ class BaseTabJEPA(BaseEstimator):
         epochs: int | None = None,
     ) -> "BaseTabJEPA":
         """Train an unsupervised S²-JEPA self-sparsifying code projector & CSR search gallery."""
-        self._check_fitted()
+        self._check_pretrained()
         if X is not None:
             X_jepa, _, miss = self.preprocessor_.transform(X)
             emb = self._embed_for_inference(X_jepa, miss, self.target_encoder_)
@@ -489,7 +920,7 @@ class BaseTabJEPA(BaseEstimator):
         as_csr: bool = False,
     ) -> np.ndarray | sp.csr_matrix:
         """Return dense (`mean_std`, `tokens`, `flat`) or S²-JEPA sparse embeddings."""
-        self._check_fitted()
+        self._check_pretrained()
         X_jepa, _, miss = self.preprocessor_.transform(X)
         emb = self._embed_for_inference(X_jepa, miss, self.target_encoder_)
         if sparse:
@@ -505,11 +936,13 @@ class BaseTabJEPA(BaseEstimator):
             return np.concatenate([emb.mean(axis=1), emb.std(axis=1)], axis=1).astype(np.float32)
         if pooling == "mean":
             return emb.mean(axis=1).astype(np.float32)
-        raise ValueError(f"Unknown pooling {pooling!r}. Choose 'mean_std', 'mean', 'tokens', or 'flat'.")
+        raise ValueError(
+            f"Unknown pooling {pooling!r}. Choose 'mean_std', 'mean', 'tokens', or 'flat'."
+        )
 
     def search(self, X_query: Any, k: int = 10) -> tuple[np.ndarray, np.ndarray]:
         """Exact cosine similarity search against the S²-JEPA sparse gallery."""
-        self._check_fitted()
+        self._check_pretrained()
         if self.sparse_index_ is None:
             self.fit_sparse_index()
         assert self.sparse_index_ is not None
@@ -520,7 +953,7 @@ class BaseTabJEPA(BaseEstimator):
     def explain_config(self, fitted_only: bool = True) -> str:
         """Return a human-readable summary of dataset profile, auto rules, and readout scores."""
         if fitted_only:
-            self._check_fitted()
+            self._check_pretrained()
         p = self.profile_
         c = self.config_
         lines = [
@@ -530,11 +963,14 @@ class BaseTabJEPA(BaseEstimator):
             f"  Encoder   : d={c.d_model}, L={c.n_layers}, H={c.n_heads} | T/d={p.td_ratio(c.d_model, c.n_reg_tokens):.2f}",
             f"  Objective : {c.target_loss} | visible_weight={c.visible_weight} | "
             f"anti_collapse={c.anti_collapse} | feature_suppression={c.feature_suppression}",
-            f"  Missing   : strategy={c.missing_strategy} | TF32={c.tf32_matmul_precision}",
+            f"  Missing   : strategy={c.missing_strategy} | TF32={c.tf32_matmul_precision} | "
+            f"class_weight={self.class_weight}",
         ]
-        if hasattr(self, "readout_name_"):
+        if getattr(self, "readout_name_", None) is not None:
             lb = ", ".join(f"{k}={v:.4f}" for k, v in self.readout_leaderboard_.items())
-            lines.append(f"  Readout   : selected='{self.readout_name_}' (val_loss={self.readout_val_loss_:.4f}) [{lb}]")
+            lines.append(
+                f"  Readout   : selected='{self.readout_name_}' (val_loss={self.readout_val_loss_:.4f}) [{lb}]"
+            )
         if c.rationale:
             lines.append("  Auto rationale:")
             for note in c.rationale:
@@ -544,23 +980,28 @@ class BaseTabJEPA(BaseEstimator):
     # ---------------- Serialization ----------------
 
     def save_model(self, path: str | Path) -> Path:
-        """Save full TabJEPA model (weights, preprocessor, OOD calibrator, sparse index) to disk."""
-        self._check_fitted()
+        """Save full (or pretrained-only) TabJEPA model to disk."""
+        self._check_pretrained()
         out_path = Path(path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
 
-        if self.readout_name_ == "hybrid_xgb":
-            readout_payload: Any = self.readout_model_
+        if self.readout_name_ is None or self.readout_model_ is None:
+            readout_payload: Any = None
+        elif self.readout_name_ == "hybrid_xgb":
+            readout_payload = self.readout_model_
         else:
             readout_payload = {
                 k: v.cpu() for k, v in self.readout_model_.state_dict().items()
             }
 
         blob = {
-            "format_version": 1,
+            "format_version": 2,
             "estimator_class": self.__class__.__name__,
             "init_params": self.get_params(),
             "preprocessor": self.preprocessor_.state_dict(),
+            "feature_names_in": (
+                self.feature_names_in_.tolist() if hasattr(self, "feature_names_in_") else None
+            ),
             "profile": self.profile_.__dict__,
             "config": self.config_.to_dict(),
             "context_encoder": {k: v.cpu() for k, v in self.context_encoder_.state_dict().items()},
@@ -572,9 +1013,11 @@ class BaseTabJEPA(BaseEstimator):
             "readout_val_loss": self.readout_val_loss_,
             "readout_leaderboard": self.readout_leaderboard_,
             "readout_payload": readout_payload,
+            "feature_importances": self.feature_importances_,
             "ood_detector": self.ood_detector_.state_dict(),
             "sparse_index": self.sparse_index_.state_dict() if self.sparse_index_ is not None else None,
             "pretrain_time_sec": self.pretrain_time_sec_,
+            "used_streaming": getattr(self, "used_streaming_", False),
         }
         torch.save(blob, out_path)
         return out_path
@@ -590,10 +1033,14 @@ class BaseTabJEPA(BaseEstimator):
         est.device_ = dev
         est.preprocessor_ = TabularPreprocessor.from_state_dict(blob["preprocessor"])
         est.n_features_in_ = est.preprocessor_.n_features_in_
+        if blob.get("feature_names_in") is not None:
+            est.feature_names_in_ = np.asarray(blob["feature_names_in"], dtype=object)
         if est.preprocessor_.classes_ is not None:
             est.classes_ = est.preprocessor_.classes_
         est.profile_ = DatasetProfile(**blob["profile"])
-        est.config_ = ResolvedConfig(**blob["config"])
+        cfg_dict = dict(blob["config"])
+        cfg_dict.setdefault("vram_stream_threshold_mb", 256.0)
+        est.config_ = ResolvedConfig(**cfg_dict)
 
         if dev.type == "cuda":
             torch.set_float32_matmul_precision(est.config_.tf32_matmul_precision)
@@ -643,15 +1090,21 @@ class BaseTabJEPA(BaseEstimator):
         est.predictor_ = pred
         est.tok_mu_ = blob["tok_mu"]
         est.tok_std_ = blob["tok_std"]
+        est.is_pretrained_ = True
+        est.pretrain_history_ = []
         est.readout_name_ = blob["readout_name"]
         est.readout_val_loss_ = float(blob["readout_val_loss"])
         est.readout_leaderboard_ = dict(blob["readout_leaderboard"])
         est.pretrain_time_sec_ = float(blob.get("pretrain_time_sec", 0.0))
+        est.used_streaming_ = bool(blob.get("used_streaming", False))
+        est.feature_importances_ = blob.get("feature_importances")
 
         n_classes = len(pre.classes_) if pre.classes_ is not None else 1
         out_dim = n_classes if pre.task_type_ == "multiclass" else 1
 
-        if est.readout_name_ == "hybrid_xgb":
+        if est.readout_name_ is None or blob["readout_payload"] is None:
+            est.readout_model_ = None
+        elif est.readout_name_ == "hybrid_xgb":
             est.readout_model_ = blob["readout_payload"]
         elif est.readout_name_ == "frozen_mlp":
             mlp = TabularMLP(
@@ -707,11 +1160,20 @@ class TabJEPAClassifier(ClassifierMixin, BaseTabJEPA):
         self,
         X: Any,
         y: Any,
+        sample_weight: Any | None = None,
         *,
         X_unlabeled: Any | None = None,
         eval_set: tuple[Any, Any] | None = None,
+        reuse_pretrained: bool = False,
     ) -> "TabJEPAClassifier":
-        self._fit_core(X, y, X_unlabeled=X_unlabeled, eval_set=eval_set)
+        self._fit_core(
+            X,
+            y,
+            sample_weight=sample_weight,
+            X_unlabeled=X_unlabeled,
+            eval_set=eval_set,
+            reuse_pretrained=reuse_pretrained,
+        )
         return self
 
     def predict_proba(self, X: Any) -> np.ndarray:
@@ -721,7 +1183,6 @@ class TabJEPAClassifier(ClassifierMixin, BaseTabJEPA):
         if self.preprocessor_.task_type_ == "binary":
             p1 = 1.0 / (1.0 + np.exp(-np.clip(raw, -40.0, 40.0)))
             return np.stack([1.0 - p1, p1], axis=1).astype(np.float32)
-        # Multiclass softmax
         shifted = raw - raw.max(axis=1, keepdims=True)
         exps = np.exp(shifted)
         return (exps / exps.sum(axis=1, keepdims=True)).astype(np.float32)
@@ -741,11 +1202,20 @@ class TabJEPARegressor(RegressorMixin, BaseTabJEPA):
         self,
         X: Any,
         y: Any,
+        sample_weight: Any | None = None,
         *,
         X_unlabeled: Any | None = None,
         eval_set: tuple[Any, Any] | None = None,
+        reuse_pretrained: bool = False,
     ) -> "TabJEPARegressor":
-        self._fit_core(X, y, X_unlabeled=X_unlabeled, eval_set=eval_set)
+        self._fit_core(
+            X,
+            y,
+            sample_weight=sample_weight,
+            X_unlabeled=X_unlabeled,
+            eval_set=eval_set,
+            reuse_pretrained=reuse_pretrained,
+        )
         return self
 
     def predict(self, X: Any) -> np.ndarray:

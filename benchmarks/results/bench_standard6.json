@@ -1,0 +1,548 @@
+{
+  "suite": "standard6",
+  "seed": 0,
+  "datasets": {
+    "california": {
+      "dataset": "california",
+      "task_type": "regression",
+      "n_train": 16345,
+      "n_val": 2044,
+      "n_test": 2044,
+      "n_features": 8,
+      "n_num": 8,
+      "n_cat": 0,
+      "n_classes": 1,
+      "auto_config": {
+        "d_model": 128,
+        "td_ratio": 0.07,
+        "visible_weight": 0.5,
+        "feature_suppression": "none",
+        "missing_strategy": "median",
+        "selected_readout": "frozen_mlp",
+        "readout_leaderboard": {
+          "frozen_mlp": 0.20681,
+          "lp_ft": 0.22386,
+          "lp_ft_skip": 0.24973
+        }
+      },
+      "tabjepa_pure": {
+        "clean": {
+          "rmse": 0.43996989727020264,
+          "r2": 0.8131381869316101
+        },
+        "missing_40pct": {
+          "rmse": 2.5375521183013916,
+          "r2": -5.215907096862793
+        },
+        "ood_noise_auc": 0.7807,
+        "ood_colswap_auc": 0.7454,
+        "s2_sparsity": 0.9341,
+        "pretrain_time_sec": 46.34,
+        "total_time_sec": 63.97,
+        "top3_features": [
+          {
+            "column": "f1",
+            "importance": 0.5151,
+            "predictability": 0.696
+          },
+          {
+            "column": "f0",
+            "importance": 0.3889,
+            "predictability": 0.7084
+          },
+          {
+            "column": "f5",
+            "importance": 0.0328,
+            "predictability": 0.8492
+          }
+        ]
+      },
+      "tabjepa_hybrid": {
+        "clean": {
+          "rmse": 0.3940574824810028,
+          "r2": 0.8501027226448059
+        },
+        "head_only_time_sec": 1.26
+      },
+      "xgboost": {
+        "clean": {
+          "rmse": 0.39061278104782104,
+          "r2": 0.8527119755744934
+        },
+        "missing_40pct": {
+          "rmse": 1.4085559844970703,
+          "r2": -0.9152383804321289
+        },
+        "ood_noise_auc": null,
+        "ood_colswap_auc": null,
+        "fit_time_sec": 0.72
+      },
+      "lightgbm": {
+        "clean": {
+          "rmse": 0.3904402554035187,
+          "r2": 0.8528420329093933
+        },
+        "missing_40pct": {
+          "rmse": 1.3778663873672485,
+          "r2": -0.8326892852783203
+        },
+        "n_estimators_cap": 1000,
+        "fit_time_sec": 2.22
+      }
+    },
+    "adult": {
+      "dataset": "adult",
+      "task_type": "binary",
+      "n_train": 39072,
+      "n_val": 4885,
+      "n_test": 4885,
+      "n_features": 14,
+      "n_num": 6,
+      "n_cat": 8,
+      "n_classes": 2,
+      "auto_config": {
+        "d_model": 128,
+        "td_ratio": 0.117,
+        "visible_weight": 0.5,
+        "feature_suppression": "none",
+        "missing_strategy": "latent",
+        "selected_readout": "lp_ft",
+        "readout_leaderboard": {
+          "frozen_mlp": 0.30653,
+          "lp_ft": 0.30628,
+          "lp_ft_skip": 0.30748
+        }
+      },
+      "tabjepa_pure": {
+        "clean": {
+          "accuracy": 0.8571136131013306,
+          "balanced_accuracy": 0.770640634769213,
+          "roc_auc": 0.9132035790022293
+        },
+        "missing_40pct": {
+          "accuracy": 0.8184237461617195,
+          "balanced_accuracy": 0.7100305386459129,
+          "roc_auc": 0.8576094773393395
+        },
+        "ood_noise_auc": 0.5455,
+        "ood_colswap_auc": 0.8575,
+        "s2_sparsity": 0.9308,
+        "pretrain_time_sec": 61.62,
+        "total_time_sec": 89.87,
+        "top3_features": [
+          {
+            "column": "f10",
+            "importance": 0.3414,
+            "predictability": 0.614
+          },
+          {
+            "column": "f5",
+            "importance": 0.1426,
+            "predictability": 0.5859
+          },
+          {
+            "column": "f0",
+            "importance": 0.1248,
+            "predictability": 0.6252
+          }
+        ]
+      },
+      "tabjepa_hybrid": {
+        "clean": {
+          "accuracy": 0.8706243602865916,
+          "balanced_accuracy": 0.7906613345659903,
+          "roc_auc": 0.9284305447232553
+        },
+        "head_only_time_sec": 1.57
+      },
+      "xgboost": {
+        "clean": {
+          "accuracy": 0.8712384851586489,
+          "balanced_accuracy": 0.7934102961231159,
+          "roc_auc": 0.9298206217121346
+        },
+        "missing_40pct": {
+          "accuracy": 0.45138178096212894,
+          "balanced_accuracy": 0.5989407468317248,
+          "roc_auc": 0.6779874051681352
+        },
+        "ood_noise_auc": 0.45167863999999996,
+        "ood_colswap_auc": 0.5518217599999999,
+        "fit_time_sec": 0.3
+      },
+      "lightgbm": {
+        "clean": {
+          "accuracy": 0.869396110542477,
+          "balanced_accuracy": 0.7921993165752149,
+          "roc_auc": 0.9300891527724192
+        },
+        "missing_40pct": {
+          "accuracy": 0.8018423746161719,
+          "balanced_accuracy": 0.5906615187278833,
+          "roc_auc": 0.7759836316909469
+        },
+        "n_estimators_cap": 1000,
+        "fit_time_sec": 0.85
+      }
+    },
+    "helena": {
+      "dataset": "helena",
+      "task_type": "multiclass",
+      "n_train": 52156,
+      "n_val": 6520,
+      "n_test": 6520,
+      "n_features": 27,
+      "n_num": 27,
+      "n_cat": 0,
+      "n_classes": 100,
+      "auto_config": {
+        "d_model": 128,
+        "td_ratio": 0.219,
+        "visible_weight": 0.5,
+        "feature_suppression": "care",
+        "missing_strategy": "latent",
+        "selected_readout": "lp_ft",
+        "readout_leaderboard": {
+          "frozen_mlp": 2.65517,
+          "lp_ft": 2.59295,
+          "lp_ft_skip": 2.60571
+        }
+      },
+      "tabjepa_pure": {
+        "clean": {
+          "accuracy": 0.3861963190184049,
+          "balanced_accuracy": 0.25006603408159406
+        },
+        "missing_40pct": {
+          "accuracy": 0.12223926380368098,
+          "balanced_accuracy": 0.06574244373807579
+        },
+        "ood_noise_auc": 0.6946,
+        "ood_colswap_auc": 0.5016,
+        "s2_sparsity": 0.9015,
+        "pretrain_time_sec": 100.03,
+        "total_time_sec": 156.77,
+        "top3_features": [
+          {
+            "column": "f14",
+            "importance": 0.1379,
+            "predictability": 0.6862
+          },
+          {
+            "column": "f5",
+            "importance": 0.1108,
+            "predictability": 0.6704
+          },
+          {
+            "column": "f12",
+            "importance": 0.0967,
+            "predictability": 0.6829
+          }
+        ]
+      },
+      "tabjepa_hybrid": {
+        "clean": {
+          "accuracy": 0.36947852760736194,
+          "balanced_accuracy": 0.21523665131108138
+        },
+        "head_only_time_sec": 15.88
+      },
+      "xgboost": {
+        "clean": {
+          "accuracy": 0.3697852760736196,
+          "balanced_accuracy": 0.21849285123978102
+        },
+        "missing_40pct": {
+          "accuracy": 0.1111963190184049,
+          "balanced_accuracy": 0.05541680906626474
+        },
+        "ood_noise_auc": 0.63844848,
+        "ood_colswap_auc": 0.7489475200000001,
+        "fit_time_sec": 12.87
+      },
+      "lightgbm": {
+        "clean": {
+          "accuracy": 0.31993865030674845,
+          "balanced_accuracy": 0.16953214968196378
+        },
+        "missing_40pct": {
+          "accuracy": 0.04386503067484662,
+          "balanced_accuracy": 0.02990132032400773
+        },
+        "n_estimators_cap": 250,
+        "fit_time_sec": 26.42
+      }
+    },
+    "higgs": {
+      "dataset": "higgs",
+      "task_type": "binary",
+      "n_train": 78439,
+      "n_val": 9805,
+      "n_test": 9805,
+      "n_features": 28,
+      "n_num": 24,
+      "n_cat": 4,
+      "n_classes": 2,
+      "auto_config": {
+        "d_model": 128,
+        "td_ratio": 0.227,
+        "visible_weight": 0.5,
+        "feature_suppression": "care",
+        "missing_strategy": "latent",
+        "selected_readout": "lp_ft",
+        "readout_leaderboard": {
+          "frozen_mlp": 0.53668,
+          "lp_ft": 0.53142,
+          "lp_ft_skip": 0.54538
+        }
+      },
+      "tabjepa_pure": {
+        "clean": {
+          "accuracy": 0.7255481896991332,
+          "balanced_accuracy": 0.7248751097123514,
+          "roc_auc": 0.8036229683752085
+        },
+        "missing_40pct": {
+          "accuracy": 0.6123406425293217,
+          "balanced_accuracy": 0.6026193377761218,
+          "roc_auc": 0.6600976313653305
+        },
+        "ood_noise_auc": 0.5586,
+        "ood_colswap_auc": 0.5037,
+        "s2_sparsity": 0.925,
+        "pretrain_time_sec": 154.49,
+        "total_time_sec": 249.5,
+        "top3_features": [
+          {
+            "column": "f25",
+            "importance": 0.2328,
+            "predictability": 0.6879
+          },
+          {
+            "column": "f27",
+            "importance": 0.1759,
+            "predictability": 0.6925
+          },
+          {
+            "column": "f26",
+            "importance": 0.1359,
+            "predictability": 0.6878
+          }
+        ]
+      },
+      "tabjepa_hybrid": {
+        "clean": {
+          "accuracy": 0.7249362570117287,
+          "balanced_accuracy": 0.7239567318613852,
+          "roc_auc": 0.8017870057997583
+        },
+        "head_only_time_sec": 4.36
+      },
+      "xgboost": {
+        "clean": {
+          "accuracy": 0.720652728199898,
+          "balanced_accuracy": 0.719635716171924,
+          "roc_auc": 0.8025721592734896
+        },
+        "missing_40pct": {
+          "accuracy": 0.5406425293217746,
+          "balanced_accuracy": 0.5494260769801884,
+          "roc_auc": 0.5765216778582378
+        },
+        "ood_noise_auc": 0.5347584,
+        "ood_colswap_auc": 0.50061464,
+        "fit_time_sec": 0.68
+      },
+      "lightgbm": {
+        "clean": {
+          "accuracy": 0.7228964813870474,
+          "balanced_accuracy": 0.7221093106954442,
+          "roc_auc": 0.802656272424086
+        },
+        "missing_40pct": {
+          "accuracy": 0.5722590515043345,
+          "balanced_accuracy": 0.5819777827740108,
+          "roc_auc": 0.628385178620015
+        },
+        "n_estimators_cap": 1000,
+        "fit_time_sec": 1.5
+      }
+    },
+    "jannis": {
+      "dataset": "jannis",
+      "task_type": "multiclass",
+      "n_train": 66985,
+      "n_val": 8374,
+      "n_test": 8374,
+      "n_features": 54,
+      "n_num": 54,
+      "n_cat": 0,
+      "n_classes": 4,
+      "auto_config": {
+        "d_model": 128,
+        "td_ratio": 0.43,
+        "visible_weight": 0.0,
+        "feature_suppression": "none",
+        "missing_strategy": "latent",
+        "selected_readout": "lp_ft",
+        "readout_leaderboard": {
+          "frozen_mlp": 0.70305,
+          "lp_ft": 0.68581,
+          "lp_ft_skip": 0.69533
+        }
+      },
+      "tabjepa_pure": {
+        "clean": {
+          "accuracy": 0.7149510389300215,
+          "balanced_accuracy": 0.5571034993020832
+        },
+        "missing_40pct": {
+          "accuracy": 0.5478863147838547,
+          "balanced_accuracy": 0.41398462823780724
+        },
+        "ood_noise_auc": 0.7054,
+        "ood_colswap_auc": 0.5085,
+        "s2_sparsity": 0.8384,
+        "pretrain_time_sec": 185.82,
+        "total_time_sec": 326.77,
+        "top3_features": [
+          {
+            "column": "f12",
+            "importance": 0.1098,
+            "predictability": 0.7206
+          },
+          {
+            "column": "f14",
+            "importance": 0.1097,
+            "predictability": 0.7126
+          },
+          {
+            "column": "f4",
+            "importance": 0.0959,
+            "predictability": 0.7097
+          }
+        ]
+      },
+      "tabjepa_hybrid": {
+        "clean": {
+          "accuracy": 0.7162646286123716,
+          "balanced_accuracy": 0.5498244786033102
+        },
+        "head_only_time_sec": 11.19
+      },
+      "xgboost": {
+        "clean": {
+          "accuracy": 0.7176976355385718,
+          "balanced_accuracy": 0.5521952261194951
+        },
+        "missing_40pct": {
+          "accuracy": 0.4531884404107953,
+          "balanced_accuracy": 0.3094011700111131
+        },
+        "ood_noise_auc": 0.5501476,
+        "ood_colswap_auc": 0.64130376,
+        "fit_time_sec": 5.02
+      },
+      "lightgbm": {
+        "clean": {
+          "accuracy": 0.7185335562455218,
+          "balanced_accuracy": 0.553689222617805
+        },
+        "missing_40pct": {
+          "accuracy": 0.5032242655839503,
+          "balanced_accuracy": 0.3334803327224981
+        },
+        "n_estimators_cap": 1000,
+        "fit_time_sec": 5.5
+      }
+    },
+    "aloi": {
+      "dataset": "aloi",
+      "task_type": "multiclass",
+      "n_train": 86400,
+      "n_val": 10800,
+      "n_test": 10800,
+      "n_features": 128,
+      "n_num": 128,
+      "n_cat": 0,
+      "n_classes": 1000,
+      "auto_config": {
+        "d_model": 128,
+        "td_ratio": 1.008,
+        "visible_weight": 0.0,
+        "feature_suppression": "none",
+        "missing_strategy": "median",
+        "selected_readout": "lp_ft_skip",
+        "readout_leaderboard": {
+          "frozen_mlp": 2.05809,
+          "lp_ft": 3.65564,
+          "lp_ft_skip": 0.10275
+        }
+      },
+      "tabjepa_pure": {
+        "clean": {
+          "accuracy": 0.9666666666666667,
+          "balanced_accuracy": 0.9667181818181818
+        },
+        "missing_40pct": {
+          "accuracy": 0.2886111111111111,
+          "balanced_accuracy": 0.2884181818181818
+        },
+        "ood_noise_auc": 0.5155,
+        "ood_colswap_auc": 0.4856,
+        "s2_sparsity": 0.756,
+        "pretrain_time_sec": 344.75,
+        "total_time_sec": 1675.24,
+        "top3_features": [
+          {
+            "column": "f1",
+            "importance": 0.0814,
+            "predictability": 0.7395
+          },
+          {
+            "column": "f69",
+            "importance": 0.0554,
+            "predictability": 0.7409
+          },
+          {
+            "column": "f66",
+            "importance": 0.0543,
+            "predictability": 0.7351
+          }
+        ]
+      },
+      "tabjepa_hybrid": {
+        "clean": {
+          "accuracy": 0.9225925925925926,
+          "balanced_accuracy": 0.9225272727272728
+        },
+        "head_only_time_sec": 288.26
+      },
+      "xgboost": {
+        "clean": {
+          "accuracy": 0.9528703703703704,
+          "balanced_accuracy": 0.9528272727272726
+        },
+        "missing_40pct": {
+          "accuracy": 0.22574074074074074,
+          "balanced_accuracy": 0.2260090909090909
+        },
+        "ood_noise_auc": 0.94369568,
+        "ood_colswap_auc": 0.98033632,
+        "fit_time_sec": 285.42
+      },
+      "lightgbm": {
+        "clean": {
+          "accuracy": 0.6607407407407407,
+          "balanced_accuracy": 0.6605545454545454
+        },
+        "missing_40pct": {
+          "accuracy": 0.13675925925925925,
+          "balanced_accuracy": 0.13660909090909093
+        },
+        "n_estimators_cap": 80,
+        "fit_time_sec": 65.39
+      }
+    }
+  }
+}

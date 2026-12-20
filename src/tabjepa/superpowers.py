@@ -446,3 +446,98 @@ class S2SparseIndex:
             data, indices, indptr, shape = st["gallery_csr"]
             obj.gallery_csr_ = sp.csr_matrix((data, indices, indptr), shape=shape)
         return obj
+
+
+@torch.inference_mode()
+def compute_column_diagnostics(
+    ctx_enc: TabularJEPAEncoder,
+    tgt_enc: TabularJEPAEncoder,
+    predictor: TabularJEPAPredictor,
+    X_jepa: np.ndarray,
+    miss_mask: np.ndarray,
+    feature_names: list[str],
+    cat_indices: list[int],
+    raw_to_tok: dict[int, int],
+    device: torch.device,
+    importances: np.ndarray | None = None,
+    n_splits: int = 8,
+    max_samples: int = 2048,
+    seed: int = 42,
+) -> list[dict[str, Any]]:
+    """Zero-label per-column JEPA structural predictability diagnostics (+ importance if fitted)."""
+    ctx_enc.eval().to(device)
+    tgt_enc.eval().to(device)
+    predictor.eval().to(device)
+
+    N, D = X_jepa.shape
+    n_reg = ctx_enc.n_reg_tokens
+    d_model = ctx_enc.d_model
+
+    rng = np.random.default_rng(seed)
+    if N > max_samples:
+        sel = rng.choice(N, size=max_samples, replace=False)
+        X_sub = X_jepa[sel]
+        M_sub = miss_mask[sel]
+    else:
+        X_sub = X_jepa
+        M_sub = miss_mask
+
+    tok_to_raw = {tok: raw for raw, tok in raw_to_tok.items()}
+    feat_tokens = np.arange(n_reg, n_reg + D, dtype=np.int64)
+    n_tgt = max(1, min(D - 1, int(round(0.30 * D))))
+    n_ctx = max(1, min(D - n_tgt, int(round(0.35 * D))))
+    reg_prefix = np.arange(n_reg, dtype=np.int64)
+
+    # Guarantee every feature column is targeted at least once across balanced partitions
+    splits: list[tuple[np.ndarray, np.ndarray]] = []
+    for s_i in range(max(n_splits, int(math.ceil(D / max(1, n_tgt))))):
+        perm = rng.permutation(feat_tokens)
+        # Ensure round-robin coverage on early splits
+        if s_i * n_tgt < D:
+            st_c = (s_i * n_tgt) % D
+            tgt_pos = np.array([feat_tokens[(st_c + k) % D] for k in range(n_tgt)], dtype=np.int64)
+            rem = np.setdiff1d(feat_tokens, tgt_pos, assume_unique=True)
+            ctx_feat = rng.choice(rem, size=min(n_ctx, len(rem)), replace=False)
+            tgt_pos = np.sort(tgt_pos)
+            ctx_pos = np.sort(np.concatenate([reg_prefix, ctx_feat]))
+        else:
+            tgt_pos = np.sort(perm[:n_tgt])
+            ctx_pos = np.sort(np.concatenate([reg_prefix, perm[n_tgt : n_tgt + n_ctx]]))
+        splits.append((ctx_pos, tgt_pos))
+
+    col_err_sum = np.zeros(D, dtype=np.float64)
+    col_err_cnt = np.zeros(D, dtype=np.float64)
+
+    for st in range(0, len(X_sub), 1024):
+        xb = torch.from_numpy(np.ascontiguousarray(X_sub[st : st + 1024], dtype=np.float32)).to(device)
+        B = len(xb)
+        h_tgt_ln = F.layer_norm(tgt_enc(xb).float(), (d_model,))
+        for ctx_pos, tgt_pos in splits:
+            m_enc = torch.from_numpy(ctx_pos).to(device).unsqueeze(0).expand(B, -1)
+            m_prd = torch.from_numpy(tgt_pos).to(device).unsqueeze(0).expand(B, -1)
+            z_ctx = ctx_enc(xb, masks=[m_enc]).float()
+            z_pred = predictor(z_ctx, [m_enc], [m_prd]).float()
+            h_true = gather_tokens(h_tgt_ln, [m_prd])
+            # Per-token mean L1 error averaged across batch: shape [len(tgt_pos)]
+            per_tok = (z_pred - h_true).abs().mean(dim=(0, 2)).cpu().numpy()
+            for local_i, tok_id in enumerate(tgt_pos):
+                raw_c = tok_to_raw[int(tok_id)]
+                col_err_sum[raw_c] += float(per_tok[local_i]) * B
+                col_err_cnt[raw_c] += float(B)
+
+    cat_set = set(cat_indices)
+    rows: list[dict[str, Any]] = []
+    for c in range(D):
+        err = float(col_err_sum[c] / max(1.0, col_err_cnt[c]))
+        row: dict[str, Any] = {
+            "col_idx": c,
+            "column": feature_names[c] if c < len(feature_names) else f"f{c}",
+            "dtype": "categorical" if c in cat_set else "numeric",
+            "missing_rate": float(M_sub[:, c].mean()) if len(M_sub) > 0 else 0.0,
+            "jepa_pred_error": err,
+            "predictability": float(1.0 / (1.0 + err)),
+        }
+        if importances is not None and c < len(importances):
+            row["importance"] = float(importances[c])
+        rows.append(row)
+    return rows

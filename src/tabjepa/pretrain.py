@@ -149,8 +149,17 @@ def pretrain_tabjepa(
             visreg_eps=cfg.sadl_visreg_eps,
         ).to(device)
 
-    X_gpu = torch.from_numpy(np.ascontiguousarray(X_unlabeled_jepa, dtype=np.float32)).to(device)
-    n_samples = len(X_gpu)
+    X_arr = np.ascontiguousarray(X_unlabeled_jepa, dtype=np.float32)
+    n_samples = len(X_arr)
+    stream_limit_bytes = max(0.0, float(cfg.vram_stream_threshold_mb)) * 1024.0 * 1024.0
+    use_streaming = (device.type == "cuda") and (float(X_arr.nbytes) > stream_limit_bytes)
+    if use_streaming:
+        X_buf = torch.from_numpy(X_arr).pin_memory()
+        batch_rng = torch.Generator(device="cpu").manual_seed(seed)
+    else:
+        X_buf = torch.from_numpy(X_arr).to(device)
+        batch_rng = torch.Generator(device=device).manual_seed(seed)
+
     eff_bs = min(cfg.batch_size, max(8, n_samples // 2)) if n_samples < cfg.batch_size else cfg.batch_size
     ipe = max(1, n_samples // eff_bs)
 
@@ -165,7 +174,6 @@ def pretrain_tabjepa(
     total_steps = max(1, cfg.pretrain_epochs * ipe)
     warmup_steps = min(total_steps // 2, cfg.pretrain_warmup * ipe)
 
-    batch_rng = torch.Generator(device=device).manual_seed(seed)
     mask_rng = torch.Generator(device=device).manual_seed(seed + 10_000)
 
     min_ctx = max(1, round(D * cfg.mask_min_ctx_share))
@@ -206,12 +214,16 @@ def pretrain_tabjepa(
             p_unif = torch.full_like(p_diff, 1.0 / D)
             diff_w = (1.0 - cfg.diff_mask_alpha) * p_unif + cfg.diff_mask_alpha * p_diff
 
-        perm = torch.randperm(n_samples, device=device, generator=batch_rng)
+        perm = torch.randperm(
+            n_samples,
+            device="cpu" if use_streaming else device,
+            generator=batch_rng,
+        )
         for b_i in range(ipe):
             idx = perm[b_i * eff_bs : (b_i + 1) * eff_bs]
             if len(idx) < 2:
                 continue
-            batch = X_gpu[idx]
+            batch = X_buf[idx].to(device, non_blocking=True) if use_streaming else X_buf[idx]
 
             lr_now = _warmup_cosine_lr(step, warmup_steps, total_steps, cfg.pretrain_lr, 0.0)
             for g in optimizer.param_groups:
@@ -393,5 +405,6 @@ def pretrain_tabjepa(
         "target_encoder": tgt_enc,
         "predictor": predictor,
         "pretrain_time_sec": float(elapsed),
+        "used_streaming": bool(use_streaming),
         "history": history,
     }

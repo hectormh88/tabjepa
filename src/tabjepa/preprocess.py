@@ -22,6 +22,20 @@ def _is_dataframe(X: Any) -> bool:
     return hasattr(X, "dtypes") and hasattr(X, "columns") and hasattr(X, "iloc")
 
 
+def _cat_key(v: Any) -> str:
+    """Canonical string key for categorical values (prevents int/float mismatch under NaN promotion)."""
+    if isinstance(v, (bool, np.bool_)):
+        return "True" if bool(v) else "False"
+    if isinstance(v, (int, np.integer)):
+        return str(int(v))
+    if isinstance(v, (float, np.floating)):
+        fv = float(v)
+        if fv.is_integer():
+            return str(int(fv))
+        return repr(fv)
+    return str(v)
+
+
 class TabularPreprocessor:
     """Fit-on-train preprocessor producing leak-free JEPA and raw-feature representations."""
 
@@ -29,9 +43,11 @@ class TabularPreprocessor:
         self,
         cat_features: list[int | str] | None = None,
         max_auto_cat_cardinality: int = 50,
+        max_ohe_cardinality: int = 128,
     ) -> None:
         self.cat_features_arg = cat_features
         self.max_auto_cat_cardinality = max_auto_cat_cardinality
+        self.max_ohe_cardinality = max_ohe_cardinality
 
         self.is_fitted_: bool = False
         self.feature_names_: list[str] = []
@@ -49,6 +65,7 @@ class TabularPreprocessor:
         # Categorical vocabularies: value -> int id in 0..C-1; unknown -> mode id
         self.cat_vocab_: dict[int, dict[Any, int]] = {}
         self.cat_mode_id_: dict[int, int] = {}
+        self.cat_freq_: dict[int, list[float]] = {}
         self.ohe_slices_: list[tuple[int, int]] = []
         self.raw_dim_: int = 0
 
@@ -145,22 +162,29 @@ class TabularPreprocessor:
         self.num_median_raw_.clear()
         self.cat_vocab_.clear()
         self.cat_mode_id_.clear()
+        self.cat_freq_.clear()
 
         for idx, col in enumerate(cols):
             is_cat = (idx in explicit_cat) or (self.cat_features_arg is None and cat_hints[idx])
             if is_cat:
                 self.cat_indices_.append(idx)
                 miss = self._is_missing_col(col, is_cat=True)
-                valid_vals = [str(v) for v, m in zip(col, miss) if not m]
+                valid_vals = [_cat_key(v) for v, m in zip(col, miss) if not m]
                 if not valid_vals:
                     vocab = {"__missing__": 0}
                     mode_id = 0
+                    freqs = [1.0, 0.0]
                 else:
                     uniq, cnts = np.unique(valid_vals, return_counts=True)
                     vocab = {str(u): i for i, u in enumerate(uniq)}
                     mode_id = int(cnts.argmax())
+                    total = float(cnts.sum())
+                    freqs = [float(c) / total for c in cnts]
+                    if len(freqs) < 2:
+                        freqs.append(0.0)
                 self.cat_vocab_[idx] = vocab
                 self.cat_mode_id_[idx] = mode_id
+                self.cat_freq_[idx] = freqs
                 self.cardinalities_.append((idx, max(2, len(vocab))))
             else:
                 self.num_indices_.append(idx)
@@ -173,18 +197,22 @@ class TabularPreprocessor:
                     cmax = float(np.max(valid))
                     cmed = float(np.median(valid))
                 span = cmax - cmin
-                scale = 1.0 / span if span > 1e-12 else 1.0
+                scale = 1.0 / span if span > 1e-12 else 0.0
                 self.num_min_[idx] = cmin
                 self.num_scale_[idx] = scale
                 self.num_median_raw_[idx] = cmed
                 self.num_median_scaled_[idx] = float((cmed - cmin) * scale) if span > 1e-12 else 0.0
 
-        # Build OHE slice layout matching `X_raw`
+        # Build OHE slice layout matching `X_raw` (high-cardinality falls back to 1-col frequency)
         cat_card_map = {c: card for c, card in self.cardinalities_}
         self.ohe_slices_ = []
         cur = 0
         for c in range(self.n_features_in_):
-            w = cat_card_map[c] if c in cat_card_map else 1
+            if c in cat_card_map:
+                card = cat_card_map[c]
+                w = card if card <= self.max_ohe_cardinality else 1
+            else:
+                w = 1
             self.ohe_slices_.append((cur, cur + w))
             cur += w
         self.raw_dim_ = cur
@@ -256,9 +284,13 @@ class TabularPreprocessor:
                 ids = np.full(n, mode_id, dtype=np.int64)
                 for i in range(n):
                     if not miss[i]:
-                        ids[i] = vocab.get(str(col[i]), mode_id)
+                        ids[i] = vocab.get(_cat_key(col[i]), mode_id)
                 X_jepa[:, c] = ids.astype(np.float32)
-                X_raw[np.arange(n), s + ids] = 1.0
+                if (e - s) > 1:
+                    X_raw[np.arange(n), s + ids] = 1.0
+                else:
+                    freqs = np.asarray(self.cat_freq_.get(c, [1.0]), dtype=np.float32)
+                    X_raw[:, s] = freqs[np.clip(ids, 0, len(freqs) - 1)]
             else:
                 f = col.astype(np.float64)
                 miss = ~np.isfinite(f)
@@ -280,6 +312,7 @@ class TabularPreprocessor:
         return {
             "cat_features_arg": self.cat_features_arg,
             "max_auto_cat_cardinality": self.max_auto_cat_cardinality,
+            "max_ohe_cardinality": self.max_ohe_cardinality,
             "is_fitted_": self.is_fitted_,
             "feature_names_": self.feature_names_,
             "n_features_in_": self.n_features_in_,
@@ -292,6 +325,7 @@ class TabularPreprocessor:
             "num_median_raw_": self.num_median_raw_,
             "cat_vocab_": self.cat_vocab_,
             "cat_mode_id_": self.cat_mode_id_,
+            "cat_freq_": self.cat_freq_,
             "ohe_slices_": self.ohe_slices_,
             "raw_dim_": self.raw_dim_,
             "task_type_": self.task_type_,
@@ -305,6 +339,7 @@ class TabularPreprocessor:
         obj = cls(
             cat_features=st["cat_features_arg"],
             max_auto_cat_cardinality=st["max_auto_cat_cardinality"],
+            max_ohe_cardinality=st.get("max_ohe_cardinality", 128),
         )
         obj.is_fitted_ = st["is_fitted_"]
         obj.feature_names_ = st["feature_names_"]
@@ -318,6 +353,7 @@ class TabularPreprocessor:
         obj.num_median_raw_ = {int(k): float(v) for k, v in st["num_median_raw_"].items()}
         obj.cat_vocab_ = {int(k): dict(v) for k, v in st["cat_vocab_"].items()}
         obj.cat_mode_id_ = {int(k): int(v) for k, v in st["cat_mode_id_"].items()}
+        obj.cat_freq_ = {int(k): list(v) for k, v in st.get("cat_freq_", {}).items()}
         obj.ohe_slices_ = [tuple(x) for x in st["ohe_slices_"]]
         obj.raw_dim_ = int(st["raw_dim_"])
         obj.task_type_ = st["task_type_"]
