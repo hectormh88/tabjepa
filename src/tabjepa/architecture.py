@@ -835,6 +835,54 @@ class FineTuneTabM(nn.Module):
         return self.forward_from_embeddings(z, x_skip)
 
 
+class MissingAwareTabM(nn.Module):
+    """JEPA encoder + optional PLE skip + TabM head in which any subset of columns may be hidden.
+
+    A hidden column contributes nothing but its missing flag: its token is replaced by a learned
+    per-column mask token and its skip features are zeroed, so imputed placeholders never leak in.
+    """
+
+    def __init__(
+        self,
+        encoder: TabularJEPAEncoder,
+        out_dim: int,
+        skip_slices: list[tuple[int, int]],
+        raw_to_tok: dict[int, int],
+        k: int = 16,
+        hidden_dim: int = 256,
+        n_hidden: int = 3,
+        dropout: float = 0.1,
+        use_skip: bool = True,
+    ) -> None:
+        super().__init__()
+        n_cols = len(skip_slices)
+        self.use_skip = bool(use_skip)
+        self.net = FineTuneTabM(
+            encoder, out_dim, k=k, hidden_dim=hidden_dim, n_hidden=n_hidden, dropout=dropout,
+            skip_dim=(skip_slices[-1][1] if use_skip else 0) + n_cols,
+        )
+        self.mask_token = nn.Parameter(torch.empty(encoder.n_tokens, encoder.d_model))
+        nn.init.normal_(self.mask_token, std=0.02)
+        col_of_skip = [c for c, (s, e) in enumerate(skip_slices) for _ in range(e - s)]
+        self.register_buffer("col_of_skip", torch.tensor(col_of_skip, dtype=torch.long), persistent=False)
+        self.register_buffer(
+            "tok_of_col", torch.tensor([raw_to_tok[c] for c in range(n_cols)], dtype=torch.long),
+            persistent=False,
+        )
+
+    def forward(self, x: torch.Tensor, x_skip: torch.Tensor, miss: torch.Tensor) -> torch.Tensor:
+        """`x [B, D]`, `x_skip [B, S]`, boolean `miss [B, D]` in raw column order -> `[B, k, ...]`."""
+        encoder = self.net.encoder
+        tok = encoder.embed_tokens(x)
+        hidden = torch.zeros(tok.shape[:2], dtype=torch.bool, device=tok.device)
+        hidden[:, self.tok_of_col] = miss
+        tok = torch.where(hidden.unsqueeze(-1), self.mask_token.unsqueeze(0), tok)
+        skip = miss.to(x_skip.dtype)
+        if self.use_skip:
+            skip = torch.cat([x_skip.masked_fill(miss[:, self.col_of_skip], 0.0), skip], dim=1)
+        return self.net.forward_from_embeddings(encoder.encode_tokens(tok), skip)
+
+
 class TabularMLP(nn.Module):
     """Standard 4-layer ReLU + Dropout + BatchNorm1d tabular readout head."""
 

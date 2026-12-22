@@ -18,6 +18,7 @@ from tabjepa.architecture import (
     FineTuneTabJEPA,
     FineTuneTabM,
     HLGaussCodec,
+    MissingAwareTabM,
     TabMHead,
     TabularJEPAEncoder,
     TabularMLP,
@@ -87,7 +88,7 @@ def _prep_weights(
 class TabMReadoutBundle:
     """Wrapper bundling a trained TabM head (frozen or fine-tuned) with optional HL-Gauss codec."""
 
-    model: TabMHead | FineTuneTabM
+    model: TabMHead | FineTuneTabM | MissingAwareTabM
     hl_gauss: HLGaussCodec | None
     task_type: str
     n_classes: int
@@ -533,6 +534,135 @@ def fit_lp_ft_tabm(
     return bundle, float(best_loss)
 
 
+def fit_masked_tabm(
+    encoder_init: TabularJEPAEncoder,
+    train: tuple[np.ndarray, np.ndarray, np.ndarray],
+    y_tr: np.ndarray,
+    val: tuple[np.ndarray, np.ndarray, np.ndarray],
+    y_va: np.ndarray,
+    task_type: str,
+    n_classes: int,
+    cfg: ResolvedConfig,
+    seed: int,
+    device: torch.device,
+    skip_slices: list[tuple[int, int]],
+    raw_to_tok: dict[int, int],
+    gentle: bool = False,
+    sample_weight_tr: np.ndarray | None = None,
+    sample_weight_va: np.ndarray | None = None,
+) -> tuple[TabMReadoutBundle, float]:
+    """End-to-end supervised training that randomly hides columns, with weight averaging (EMA).
+
+    `train` / `val` are `(X_model, X_ple, missing_mask)`. Early stopping uses the returned loss: the mean
+    of the clean validation loss and the loss on a fixed randomly masked copy. `gentle` keeps the encoder
+    close to its pretrained weights and reads encoder tokens only (no PLE skip).
+    """
+    set_all_seeds(seed)
+    hl_gauss: HLGaussCodec | None = None
+    if task_type == "regression" and cfg.regression_loss == "hl_gauss":
+        hl_gauss = HLGaussCodec(
+            float(np.min(y_tr)), float(np.max(y_tr)), n_bins=cfg.hl_gauss_bins, sigma_ratio=cfg.hl_gauss_sigma_ratio
+        ).to(device)
+    out_dim = hl_gauss.n_bins if hl_gauss is not None else (int(n_classes) if task_type == "multiclass" else 1)
+    model = MissingAwareTabM(
+        copy.deepcopy(encoder_init), out_dim, skip_slices, raw_to_tok,
+        k=cfg.tabm_k, hidden_dim=cfg.mlp_hidden, n_hidden=cfg.tabm_layers, dropout=cfg.mlp_dropout,
+        use_skip=not gentle,
+    ).to(device)
+    for p in model.parameters():
+        p.requires_grad_(True)
+    ema = copy.deepcopy(model).eval()
+
+    y_dtype = torch.int64 if task_type == "multiclass" else torch.float32
+    w_tr, w_va = _prep_weights(sample_weight_tr, sample_weight_va, len(y_tr), len(y_va))
+    tr = [torch.from_numpy(np.ascontiguousarray(a)) for a in train] + [torch.from_numpy(np.asarray(y_tr)).to(y_dtype)]
+    if w_tr is not None:
+        tr.append(w_tr)
+    # Index batches on the GPU when the table fits; otherwise stream them from host memory.
+    if sum(t.numel() * t.element_size() for t in tr) <= 4 * cfg.vram_stream_threshold_mb * 1024**2:
+        tr = [t.to(device) for t in tr]
+    store = tr[0].device
+
+    va_mask = val[2] | (np.random.default_rng(seed + 8).random(val[2].shape) < cfg.masked_val_rate)
+    va = [torch.from_numpy(np.ascontiguousarray(a)) for a in (val[0], val[1], val[2], va_mask)]
+    y_va_t = torch.from_numpy(np.asarray(y_va)).to(y_dtype)
+
+    @torch.inference_mode()
+    def _val_loss(mask: torch.Tensor) -> float:
+        tot, wsum = 0.0, 0.0
+        for st in range(0, len(y_va_t), 1024):
+            sl = slice(st, st + 1024)
+            agg, _, _ = _tabm_aggregate_outputs(
+                ema(va[0][sl].to(device), va[1][sl].to(device), mask[sl].to(device)), task_type, hl_gauss=hl_gauss
+            )
+            ps = _tabm_eval_sample_loss(agg, y_va_t[sl].to(device), task_type)
+            w = w_va[sl].to(device) if w_va is not None else torch.ones_like(ps)
+            tot, wsum = tot + float((ps * w).sum()), wsum + float(w.sum())
+        return tot / max(1e-8, wsum)
+
+    n, n_cols = len(y_tr), len(skip_slices)
+    bs = min(256 if n < 50_000 or gentle else 512, max(16, n // 16))
+    ipe = max(1, n // bs)
+    epochs = max(cfg.masked_epochs, math.ceil(cfg.masked_min_steps / ipe))
+    patience = math.ceil(cfg.masked_patience * epochs / max(1, cfg.masked_epochs))
+    enc_params = list(model.net.encoder.parameters())
+    enc_ids = {id(p) for p in enc_params}
+    opt = torch.optim.AdamW(
+        [
+            {"params": enc_params, "lr": cfg.masked_gentle_enc_lr if gentle else cfg.masked_enc_lr, "weight_decay": cfg.mlp_weight_decay},
+            {
+                "params": [p for p in model.parameters() if id(p) not in enc_ids],
+                "lr": cfg.masked_gentle_head_lr if gentle else cfg.masked_head_lr,
+                "weight_decay": cfg.tabm_weight_decay,
+            },
+        ]
+    )
+    total = max(1, epochs * ipe)
+    warm = max(1, min(2 * ipe, total // 5))
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt,
+        lambda s: (s + 1) / warm if s < warm
+        else 0.5 * (1.0 + math.cos(math.pi * min(1.0, (s - warm) / max(1, total - warm)))),
+    )
+    g_idx = torch.Generator(device=store).manual_seed(seed)
+    g = torch.Generator(device=device).manual_seed(seed + 1)
+
+    best, best_state, bad, step = float("inf"), copy.deepcopy(ema.state_dict()), 0, 0
+    for _ in range(epochs):
+        model.train()
+        perm = torch.randperm(n, device=store, generator=g_idx)
+        for b in range(ipe):
+            idx = perm[b * bs : (b + 1) * bs]
+            xb, xs, miss, yb, *wb = (t[idx].to(device, non_blocking=True) for t in tr)
+            rate = cfg.masked_max_rate * torch.rand(len(idx), 1, device=device, generator=g)
+            hit = torch.rand(len(idx), 1, device=device, generator=g) < cfg.masked_prob
+            miss = miss | (hit & (torch.rand(len(idx), n_cols, device=device, generator=g) < rate))
+            ps = _tabm_member_loss(model(xb, xs, miss), yb, task_type, hl_gauss=hl_gauss)
+            opt.zero_grad(set_to_none=True)
+            _weighted_reduce(ps, wb[0] if wb else None).backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
+            sched.step()
+            step += 1
+            decay = min(cfg.masked_ema_decay, (1.0 + step) / (10.0 + step))
+            with torch.no_grad():
+                torch._foreach_lerp_(list(ema.parameters()), list(model.parameters()), 1.0 - decay)
+        mixed = 0.5 * (_val_loss(va[2]) + _val_loss(va[3]))
+        if mixed < best - 1e-6:
+            best, best_state, bad = mixed, copy.deepcopy(ema.state_dict()), 0
+        else:
+            bad += 1
+            if bad >= patience:
+                break
+
+    ema.load_state_dict(best_state)
+    bundle = TabMReadoutBundle(
+        model=ema.eval(), hl_gauss=hl_gauss, task_type=task_type, n_classes=int(n_classes),
+        is_frozen=False, uses_ple_skip=True,  # the model ignores the PLE view when `use_skip=False`
+    )
+    return bundle, float(best)
+
+
 @torch.inference_mode()
 def predict_tabm_bundle(
     bundle: TabMReadoutBundle,
@@ -540,6 +670,7 @@ def predict_tabm_bundle(
     device: torch.device,
     X_skip: np.ndarray | None = None,
     from_embeddings: bool = False,
+    miss_mask: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
     """Run batched TabM inference returning `(preds_or_probs, std, hl_gauss_probs_or_None)`."""
     bundle.model.eval().to(device)
@@ -554,7 +685,10 @@ def predict_tabm_bundle(
             if (X_skip is not None and bundle.uses_ple_skip)
             else None
         )
-        if isinstance(bundle.model, FineTuneTabM):
+        if isinstance(bundle.model, MissingAwareTabM):
+            assert xs is not None and miss_mask is not None
+            pk = bundle.model(xb, xs, torch.from_numpy(miss_mask[st : st + 1024]).to(device))
+        elif isinstance(bundle.model, FineTuneTabM):
             pk = bundle.model.forward_from_embeddings(xb, xs) if from_embeddings else bundle.model(xb, xs)
         else:
             pk = bundle.model(xb)
@@ -1028,3 +1162,152 @@ def fit_hybrid_xgb(
         task_type=task_type,
     )
     return ro, val_loss
+
+
+# =============================================================================
+# Missing-aware blend: masked TabM + XGBoost trained on complete and masked rows
+# =============================================================================
+
+
+def require_xgboost(readout: str) -> None:
+    """Fail before any training starts when `readout` needs XGBoost and it is not installed."""
+    try:
+        import xgboost  # noqa: F401
+    except ImportError as exc:
+        raise ImportError(
+            f"readout={readout!r} requires xgboost. Install with: pip install 'tabjepa[xgb]'"
+        ) from exc
+
+
+def _hide_raw(X_raw: np.ndarray, miss: np.ndarray, ohe_slices: list[tuple[int, int]]) -> np.ndarray:
+    """Copy of the tree features with every missing column (all its one-hot slots) set to NaN."""
+    out = X_raw.copy()
+    for c, (s, e) in enumerate(ohe_slices):
+        out[miss[:, c], s:e] = np.nan
+    return out
+
+
+@dataclass
+class MaskedBlendReadout:
+    """`weight * net + (1 - weight) * xgb`; both models accept any subset of missing columns."""
+
+    net: TabMReadoutBundle
+    net_name: str  # "masked_tabm" | "masked_tabm_gentle"
+    xgb_model: Any
+    weight: float  # share of the network, chosen on validation
+    ohe_slices: list[tuple[int, int]]
+
+    def predict_xgb(self, X_raw: np.ndarray, miss: np.ndarray) -> np.ndarray:
+        X = _hide_raw(X_raw, miss, self.ohe_slices)
+        m = self.xgb_model
+        return m.predict(X) if self.net.task_type == "regression" else m.predict_proba(X)
+
+    def predict(
+        self, X_model: np.ndarray, X_raw: np.ndarray, X_ple: np.ndarray, miss: np.ndarray, device: torch.device
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+        """Return `(blended_preds_or_probs, net_std, net_hl_gauss_probs_or_None)`."""
+        agg, sd, hp = predict_tabm_bundle(self.net, X_model, device, X_skip=X_ple, miss_mask=miss)
+        if self.weight < 1.0:
+            agg = self.weight * agg + (1.0 - self.weight) * self.predict_xgb(X_raw, miss)
+        return agg.astype(np.float32), sd, hp
+
+
+def _fit_nan_aware_xgb(
+    X_tr: np.ndarray,
+    y_tr: np.ndarray,
+    X_va: np.ndarray,
+    y_va: np.ndarray,
+    task_type: str,
+    seed: int,
+    device: torch.device,
+    w_tr: np.ndarray | None,
+    w_va: np.ndarray | None,
+) -> Any:
+    """Early-stopped XGBoost with fixed hyperparameters; the blend gains little from tuning it."""
+    from xgboost import XGBClassifier, XGBRegressor
+
+    reg = task_type == "regression"
+    y_tr, y_va = (np.asarray(y).astype(np.float32 if reg else np.int64) for y in (y_tr, y_va))
+    metric = {"regression": "rmse", "binary": "logloss"}.get(task_type, "mlogloss")
+    # Many trees per round (one per class) is where the GPU pays off.
+    use_gpu = device.type == "cuda" and task_type == "multiclass" and torch.cuda.is_available()
+    m = (XGBRegressor if reg else XGBClassifier)(
+        n_estimators=3000,
+        max_depth=5,
+        learning_rate=0.1,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        tree_method="hist",
+        early_stopping_rounds=50,
+        eval_metric=metric,
+        random_state=seed,
+        device="cuda" if use_gpu else "cpu",
+        n_jobs=-1,
+    )
+    m.fit(
+        X_tr, y_tr, sample_weight=w_tr, eval_set=[(X_va, y_va)],
+        sample_weight_eval_set=None if w_va is None else [w_va], verbose=False,
+    )
+    m.set_params(device="cpu")  # inputs at inference are NumPy arrays
+    return m
+
+
+def fit_masked_blend(
+    net: TabMReadoutBundle,
+    net_name: str,
+    train: tuple[np.ndarray, np.ndarray],
+    y_tr: np.ndarray,
+    val: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+    y_va: np.ndarray,
+    task_type: str,
+    cfg: ResolvedConfig,
+    seed: int,
+    device: torch.device,
+    ohe_slices: list[tuple[int, int]],
+    sample_weight_tr: np.ndarray | None = None,
+    sample_weight_va: np.ndarray | None = None,
+) -> tuple[MaskedBlendReadout, float]:
+    """Add an XGBoost to a fitted missing-aware TabM and choose one blending weight on validation.
+
+    `train` is `(X_raw, missing_mask)`, `val` is `(X_model, X_raw, X_ple, missing_mask)`. XGBoost sees the
+    training rows plus a copy with `cfg.masked_val_rate` of the cells hidden. The weight minimizes the clean
+    and the masked validation loss, each relative to the network alone. Returns the mixed validation loss.
+    """
+    X_raw, miss = train
+    rate = cfg.masked_val_rate
+    miss_aug = miss | (np.random.default_rng(seed + 7).random(miss.shape) < rate)
+    vm, vr, vp, v_miss = val
+    v_hidden = v_miss | (np.random.default_rng(seed + 8).random(v_miss.shape) < rate)
+
+    def _twice(a: np.ndarray | None) -> np.ndarray | None:
+        return None if a is None else np.concatenate([a, a])
+
+    xgb = _fit_nan_aware_xgb(
+        np.concatenate([_hide_raw(X_raw, miss, ohe_slices), _hide_raw(X_raw, miss_aug, ohe_slices)]),
+        np.concatenate([y_tr, y_tr]),
+        np.concatenate([_hide_raw(vr, v_miss, ohe_slices), _hide_raw(vr, v_hidden, ohe_slices)]),
+        np.concatenate([y_va, y_va]),
+        task_type, seed, device, _twice(sample_weight_tr), _twice(sample_weight_va),
+    )
+    blend = MaskedBlendReadout(net=net, net_name=net_name, xgb_model=xgb, weight=1.0, ohe_slices=ohe_slices)
+
+    y_t = torch.from_numpy(np.asarray(y_va)).to(torch.int64 if task_type == "multiclass" else torch.float32)
+    w_va = None if sample_weight_va is None else np.asarray(sample_weight_va, dtype=np.float64)
+    grid = np.linspace(0.0, 1.0, 21)
+    curves = []
+    for m in (v_miss, v_hidden):
+        a, _, _ = predict_tabm_bundle(net, vm, device, X_skip=vp, miss_mask=m)
+        b = blend.predict_xgb(vr, m)
+        curves.append([
+            np.average(
+                _tabm_eval_sample_loss(
+                    torch.from_numpy((w * a + (1.0 - w) * b).astype(np.float32)), y_t, task_type
+                ).numpy(),
+                weights=w_va,
+            )
+            for w in grid
+        ])
+    clean, hidden = np.asarray(curves)
+    i = int(np.argmin(clean / max(clean[-1], 1e-12) + hidden / max(hidden[-1], 1e-12)))
+    blend.weight = float(grid[i])
+    return blend, float(0.5 * (clean[i] + hidden[i]))

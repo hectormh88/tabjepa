@@ -7,8 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
+### Added
+- **Missing-aware readouts (opt-in):** end-to-end training that hides random columns behind a learned per-column mask token, with an exponential moving average of the weights and early stopping on clean + masked validation loss.
+  - `readout="masked_blend"` *(recommended, needs `tabjepa[xgb]`)*: `masked_auto` averaged with an XGBoost trained on the data plus a copy with 40% missing cells; one weight chosen on validation. Against a tuned XGBoost on 8 datasets × 5 random partitions it wins on 7/8 with complete data (ties on Adult) and on 8/8 with 40% missing cells, where the rival is also trained with missing cells.
+  - `readout="masked_auto"`: trains `masked_tabm` and `masked_tabm_gentle` (stays close to the pretrained encoder; suits wide numeric tables) and keeps the better one on validation.
+  - `masked_tabm` also works with `pretrain_epochs=0`.
+- `experiments/`: scripts, results and report (in Spanish) behind these numbers. Not included in the PyPI package.
+
+### Unchanged
+- `readout="auto"` and every other default behave as in `0.2.0`, and models saved with earlier versions still load.
+
 ### Fixed
-- **Documentation:** corrected the "9/9 under 40% missingness" claim for `v0.2.0`. It only holds against XGBoost and LightGBM models trained on complete data. Against an XGBoost also trained with missing values, `v0.2.0` loses on all 8 datasets tested (5 random partitions each; ALOI not run). No code changes.
+- **Documentation:** corrected the "9/9 under 40% missingness" claim for `v0.2.0`. It only holds against XGBoost and LightGBM models trained on complete data. Against an XGBoost also trained with missing values, `v0.2.0` loses on all 8 datasets tested (5 random partitions each; ALOI not run).
 
 ## [0.2.0] - 2026-12-20
 
@@ -33,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `preset="auto"` now selects `PLR + SIGReg` for wider classification tables ($D > 16$), `PLE + SIGReg` for compact classification, `PLE + SADL + HL-Gauss` for compact regression ($D \le 16$), `linear` for tiny tables ($N < 1000$), and runs the `TabM` readout tournament (`frozen_tabm`, `lp_ft_tabm`, `lp_ft_tabm_skip`).
-- Pure neural `TabJEPA v0.2.0` advances from **5/9 → 7/9** clean wins vs. XGBoost (**3/3 unseen OpenML**) and from **8/9 → 9/9** (XGBoost) / **7/9 → 9/9** (LightGBM) under 40% test-time missingness, against GBDTs trained only on complete data (see the correction under *Unreleased*).
+- Pure neural `TabJEPA v0.2.0` advances from **5/9 → 7/9** clean wins vs. XGBoost (**3/3 unseen OpenML**) and from **8/9 → 9/9** (XGBoost) / **7/9 → 9/9** (LightGBM) under 40% test-time missingness, against GBDTs trained only on complete data (see the correction under *0.3.0*).
 - *(Ablation note: `ModernNCA` retrieval readouts and EMA-free `LeJEPA` were benchmarked across 5 real datasets and excluded because `TabM` and `SIGReg + EMA` strictly outperformed them in accuracy, 40% NaN resilience, and OOD detection.)*
 
 ## [0.1.0] - 2026-12-20
