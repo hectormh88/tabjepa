@@ -1,0 +1,42 @@
+{
+ "dataset": "credit-default",
+ "partition": 5,
+ "trials": 30,
+ "tuned": {
+  "cfg": {
+   "max_depth": 6,
+   "learning_rate": 0.02791302325319161,
+   "subsample": 0.6010980825632951,
+   "colsample_bytree": 0.5170957129581918,
+   "min_child_weight": 3.809323123626254,
+   "reg_lambda": 13.635179774990823
+  },
+  "clean": {
+   "acc": 0.8295555555555556,
+   "logloss": 0.42058857841471076
+  },
+  "nan40": {
+   "acc": 0.7817777777777778,
+   "logloss": 0.5080205525626929
+  }
+ },
+ "tuned_nanaug": {
+  "cfg": {
+   "max_depth": 5,
+   "learning_rate": 0.036523440873600765,
+   "subsample": 0.6195862327011799,
+   "colsample_bytree": 0.530326841349868,
+   "min_child_weight": 10.510189052267833,
+   "reg_lambda": 10.913721604874308
+  },
+  "clean": {
+   "acc": 0.8275555555555556,
+   "logloss": 0.42177905856655434
+  },
+  "nan40": {
+   "acc": 0.8155555555555556,
+   "logloss": 0.44440083560945437
+  }
+ },
+ "seconds": 39.5957596699991
+}

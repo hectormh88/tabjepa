@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tabjepa"
-version = "0.2.0"
+version = "0.3.0"
 description = "Self-supervised Tabular Joint-Embedding Predictive Architecture (T-JEPA + SADL) with XGBoost-style API, native missing-value latent imputation, zero-label OOD detection, and self-sparsifying retrieval codes."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -62,6 +62,9 @@ Issues = "https://github.com/hectormh88/tabjepa/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tabjepa"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["/experiments"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

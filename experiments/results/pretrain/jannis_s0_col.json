@@ -1,0 +1,12 @@
+{
+ "dataset": "jannis",
+ "seed": 0,
+ "variant": "col",
+ "anti_collapse": "sigreg",
+ "probe_val": 0.7104131579399109,
+ "probe_test": 0.7106519937515259,
+ "row_var_share": 0.9150127172470093,
+ "per_col_erank": 13.896315992269077,
+ "ood_colswap": 0.99469408,
+ "pretrain_sec": 684.6003035100002
+}

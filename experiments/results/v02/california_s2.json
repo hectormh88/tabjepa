@@ -1,0 +1,18 @@
+{
+ "dataset": "california",
+ "seed": 2,
+ "readout": "lp_ft_tabm_skip",
+ "leaderboard": {
+  "frozen_tabm": 0.1933344712229391,
+  "lp_ft_tabm": 0.17517354110449027,
+  "lp_ft_tabm_skip": 0.16626021353465936
+ },
+ "clean": {
+  "rmse": 0.3921986951375396
+ },
+ "nan40": {
+  "rmse": 0.9993394788983488
+ },
+ "pretrain_sec": 266.48393252000005,
+ "fit_sec": 539.9992777750003
+}

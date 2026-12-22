@@ -1,0 +1,17 @@
+{
+ "dataset": "california",
+ "seed": 0,
+ "init": "jepa",
+ "fit_sec": 168.1968573459999,
+ "readout": "masked_tabm",
+ "leaderboard": {
+  "masked_tabm": 0.26232670524582236,
+  "masked_tabm_gentle": 0.28721037862818766
+ },
+ "clean": {
+  "rmse": 0.3760760426521301
+ },
+ "nan40": {
+  "rmse": 0.6066861748695374
+ }
+}

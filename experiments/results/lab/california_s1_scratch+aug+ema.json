@@ -1,0 +1,14 @@
+{
+ "dataset": "california",
+ "seed": 1,
+ "variant": "scratch+aug+ema",
+ "val_loss": 0.2667561173439026,
+ "epochs": 40,
+ "fit_sec": 119.19097058500029,
+ "clean": {
+  "rmse": 0.3759355684946124
+ },
+ "nan40": {
+  "rmse": 0.6219281292634925
+ }
+}

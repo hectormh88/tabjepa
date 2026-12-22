@@ -1,0 +1,12 @@
+{
+ "dataset": "california",
+ "seed": 0,
+ "variant": "col",
+ "anti_collapse": "sigreg",
+ "probe_val": -0.4751399755477905,
+ "probe_test": -0.4555414617061615,
+ "row_var_share": 0.9267832636833191,
+ "per_col_erank": 35.43461979049996,
+ "ood_colswap": 0.9703044757028351,
+ "pretrain_sec": 267.33893092900007
+}

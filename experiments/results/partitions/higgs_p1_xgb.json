@@ -1,0 +1,42 @@
+{
+ "dataset": "higgs",
+ "partition": 1,
+ "trials": 30,
+ "tuned": {
+  "cfg": {
+   "max_depth": 8,
+   "learning_rate": 0.028176021065562624,
+   "subsample": 0.8565312676557499,
+   "colsample_bytree": 0.9115797030883941,
+   "min_child_weight": 10.18590756621143,
+   "reg_lambda": 0.3964825973823033
+  },
+  "clean": {
+   "acc": 0.7311575726670066,
+   "logloss": 0.5257313734323772
+  },
+  "nan40": {
+   "acc": 0.5446200917899031,
+   "logloss": 1.0161355043201712
+  }
+ },
+ "tuned_nanaug": {
+  "cfg": {
+   "max_depth": 8,
+   "learning_rate": 0.028176021065562624,
+   "subsample": 0.8565312676557499,
+   "colsample_bytree": 0.9115797030883941,
+   "min_child_weight": 10.18590756621143,
+   "reg_lambda": 0.3964825973823033
+  },
+  "clean": {
+   "acc": 0.7280979092299847,
+   "logloss": 0.5292000625047378
+  },
+  "nan40": {
+   "acc": 0.6620091789903111,
+   "logloss": 0.6027388431817642
+  }
+ },
+ "seconds": 388.9845773979996
+}

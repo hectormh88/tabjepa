@@ -1,0 +1,19 @@
+{
+ "dataset": "bank-marketing",
+ "partition": 2,
+ "readout": "lp_ft_tabm_skip",
+ "leaderboard": {
+  "frozen_tabm": 0.19611211949412852,
+  "lp_ft_tabm": 0.19348433530284956,
+  "lp_ft_tabm_skip": 0.1852493151139102
+ },
+ "clean": {
+  "acc": 0.9079917428487172,
+  "logloss": 0.19864178383077827
+ },
+ "nan40": {
+  "acc": 0.8832202890002949,
+  "logloss": 0.34704023657182265
+ },
+ "seconds": 234.08169956100028
+}

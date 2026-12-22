@@ -1,0 +1,38 @@
+{
+ "dataset": "diamonds",
+ "partition": 4,
+ "trials": 30,
+ "tuned": {
+  "cfg": {
+   "max_depth": 7,
+   "learning_rate": 0.03746140150330338,
+   "subsample": 0.8770208178842243,
+   "colsample_bytree": 0.8623782898550463,
+   "min_child_weight": 2.1102818268770474,
+   "reg_lambda": 1.142370104772225
+  },
+  "clean": {
+   "rmse": 524.9814671841559
+  },
+  "nan40": {
+   "rmse": 8011.118302131982
+  }
+ },
+ "tuned_nanaug": {
+  "cfg": {
+   "max_depth": 7,
+   "learning_rate": 0.06434444275458162,
+   "subsample": 0.7518754197878703,
+   "colsample_bytree": 0.8436692154569079,
+   "min_child_weight": 2.0467621177113857,
+   "reg_lambda": 0.45192772516947327
+  },
+  "clean": {
+   "rmse": 540.4898380344159
+  },
+  "nan40": {
+   "rmse": 1238.5042414039094
+  }
+ },
+ "seconds": 116.0752103829982
+}

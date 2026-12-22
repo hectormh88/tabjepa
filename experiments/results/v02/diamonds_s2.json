@@ -1,0 +1,18 @@
+{
+ "dataset": "diamonds",
+ "seed": 2,
+ "readout": "lp_ft_tabm_skip",
+ "leaderboard": {
+  "frozen_tabm": 0.02136251850102243,
+  "lp_ft_tabm": 0.02015957474605422,
+  "lp_ft_tabm_skip": 0.018191939540057288
+ },
+ "clean": {
+  "rmse": 542.1682030761834
+ },
+ "nan40": {
+  "rmse": 2508.5916500617545
+ },
+ "pretrain_sec": 328.64199411499976,
+ "fit_sec": 889.5018657609999
+}

@@ -1,0 +1,16 @@
+{
+ "dataset": "jannis",
+ "seed": 2,
+ "variant": "jepa+aug+ema+noskip+lr5e-05+hlr0.008+bs256",
+ "val_loss": 0.6809210777282715,
+ "epochs": 35,
+ "fit_sec": 291.724226671,
+ "clean": {
+  "acc": 0.739789825650824,
+  "logloss": 0.6495657496796697
+ },
+ "nan40": {
+  "acc": 0.6942918557439695,
+  "logloss": 0.7301969285755273
+ }
+}

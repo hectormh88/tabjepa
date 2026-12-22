@@ -1,0 +1,14 @@
+{
+ "dataset": "diamonds",
+ "seed": 1,
+ "variant": "jepa+aug+ema+lr0.0004",
+ "val_loss": 0.04947648476809263,
+ "epochs": 38,
+ "fit_sec": 227.01363652999953,
+ "clean": {
+  "rmse": 529.377251741268
+ },
+ "nan40": {
+  "rmse": 1184.9414298514737
+ }
+}

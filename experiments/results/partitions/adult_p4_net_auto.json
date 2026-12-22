@@ -1,0 +1,19 @@
+{
+ "dataset": "adult",
+ "partition": 4,
+ "readout": "lp_ft_tabm_skip",
+ "leaderboard": {
+  "frozen_tabm": 0.2844224193811173,
+  "lp_ft_tabm": 0.2739545933421827,
+  "lp_ft_tabm_skip": 0.268452786276748
+ },
+ "clean": {
+  "acc": 0.8673490276356193,
+  "logloss": 0.28075436756813327
+ },
+ "nan40": {
+  "acc": 0.8331627430910952,
+  "logloss": 0.3500639971186575
+ },
+ "seconds": 260.80332517199713
+}

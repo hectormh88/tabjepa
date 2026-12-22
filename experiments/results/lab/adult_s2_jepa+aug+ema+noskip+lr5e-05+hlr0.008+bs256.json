@@ -1,0 +1,16 @@
+{
+ "dataset": "adult",
+ "seed": 2,
+ "variant": "jepa+aug+ema+noskip+lr5e-05+hlr0.008+bs256",
+ "val_loss": 0.30086947977542877,
+ "epochs": 36,
+ "fit_sec": 102.24981044800006,
+ "clean": {
+  "acc": 0.87021494370522,
+  "logloss": 0.2767743852309474
+ },
+ "nan40": {
+  "acc": 0.840532241555783,
+  "logloss": 0.3351419995346497
+ }
+}

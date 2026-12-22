@@ -1,0 +1,14 @@
+{
+ "dataset": "california",
+ "seed": 0,
+ "variant": "jepa+aug+ema+lr0.0004",
+ "val_loss": 0.269008107483387,
+ "epochs": 32,
+ "fit_sec": 123.27896796000005,
+ "clean": {
+  "rmse": 0.38574333356594737
+ },
+ "nan40": {
+  "rmse": 0.6059099180956461
+ }
+}

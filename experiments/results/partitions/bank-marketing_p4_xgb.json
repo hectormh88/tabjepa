@@ -1,0 +1,42 @@
+{
+ "dataset": "bank-marketing",
+ "partition": 4,
+ "trials": 30,
+ "tuned": {
+  "cfg": {
+   "max_depth": 7,
+   "learning_rate": 0.03746140150330338,
+   "subsample": 0.8770208178842243,
+   "colsample_bytree": 0.8623782898550463,
+   "min_child_weight": 2.1102818268770474,
+   "reg_lambda": 1.142370104772225
+  },
+  "clean": {
+   "acc": 0.9112356237098201,
+   "logloss": 0.18869333762364635
+  },
+  "nan40": {
+   "acc": 0.5687112946033619,
+   "logloss": 0.7228096333386593
+  }
+ },
+ "tuned_nanaug": {
+  "cfg": {
+   "max_depth": 6,
+   "learning_rate": 0.029839122731851346,
+   "subsample": 0.6585876908738978,
+   "colsample_bytree": 0.8163358762194011,
+   "min_child_weight": 3.535487203770718,
+   "reg_lambda": 5.459597404810492
+  },
+  "clean": {
+   "acc": 0.91108817457977,
+   "logloss": 0.18964559771426406
+  },
+  "nan40": {
+   "acc": 0.8987024476555588,
+   "logloss": 0.2503983190776323
+  }
+ },
+ "seconds": 117.13968380000006
+}

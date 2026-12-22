@@ -1,0 +1,16 @@
+{
+ "dataset": "helena",
+ "seed": 1,
+ "variant": "jepa+aug+ema+noskip+lr5e-05+hlr0.008+bs256",
+ "val_loss": 2.5614542961120605,
+ "epochs": 40,
+ "fit_sec": 369.24850439500005,
+ "clean": {
+  "acc": 0.4101226993865031,
+  "logloss": 2.3789108580986826
+ },
+ "nan40": {
+  "acc": 0.3441717791411043,
+  "logloss": 2.676176784988274
+ }
+}

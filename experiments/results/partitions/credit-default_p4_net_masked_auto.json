@@ -1,0 +1,18 @@
+{
+ "dataset": "credit-default",
+ "partition": 4,
+ "readout": "masked_tabm_gentle",
+ "leaderboard": {
+  "masked_tabm": 0.4318694814046224,
+  "masked_tabm_gentle": 0.4294035101996527
+ },
+ "clean": {
+  "acc": 0.8093333333333333,
+  "logloss": 0.4397406440998781
+ },
+ "nan40": {
+  "acc": 0.8055555555555556,
+  "logloss": 0.45325947261861976
+ },
+ "seconds": 438.63225870899987
+}

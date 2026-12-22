@@ -1,0 +1,19 @@
+{
+ "dataset": "helena",
+ "partition": 4,
+ "readout": "lp_ft_tabm_skip",
+ "leaderboard": {
+  "frozen_tabm": 2.4887086084283934,
+  "lp_ft_tabm": 2.468470352266464,
+  "lp_ft_tabm_skip": 2.4673602425978958
+ },
+ "clean": {
+  "acc": 0.4021472392638037,
+  "logloss": 2.457667015205528
+ },
+ "nan40": {
+  "acc": 0.2446319018404908,
+  "logloss": 3.204421409852467
+ },
+ "seconds": 445.2158667900003
+}

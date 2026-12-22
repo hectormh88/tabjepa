@@ -1,0 +1,12 @@
+{
+ "dataset": "credit-default",
+ "seed": 0,
+ "variant": "base",
+ "anti_collapse": "sigreg",
+ "probe_val": 0.8173333406448364,
+ "probe_test": 0.8195555806159973,
+ "row_var_share": 0.7060210704803467,
+ "per_col_erank": 4.567436184126955,
+ "ood_colswap": 0.98633216,
+ "pretrain_sec": 456.33023159999993
+}

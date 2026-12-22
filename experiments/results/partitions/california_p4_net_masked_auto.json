@@ -1,0 +1,16 @@
+{
+ "dataset": "california",
+ "partition": 4,
+ "readout": "masked_tabm",
+ "leaderboard": {
+  "masked_tabm": 0.25012000992806693,
+  "masked_tabm_gentle": 0.2757175132019879
+ },
+ "clean": {
+  "rmse": 0.38748435957997457
+ },
+ "nan40": {
+  "rmse": 0.6195579646334264
+ },
+ "seconds": 339.2010116909987
+}

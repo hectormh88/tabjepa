@@ -1,0 +1,16 @@
+{
+ "dataset": "credit-default",
+ "seed": 2,
+ "variant": "jepa+aug+ema+lr0.0004",
+ "val_loss": 0.4282255619764328,
+ "epochs": 22,
+ "fit_sec": 94.19664609399933,
+ "clean": {
+  "acc": 0.8224444444444444,
+  "logloss": 0.4350778321927797
+ },
+ "nan40": {
+  "acc": 0.8146666666666667,
+  "logloss": 0.4484704608802359
+ }
+}

@@ -1,0 +1,12 @@
+{
+ "dataset": "california",
+ "seed": 0,
+ "init": "scratch",
+ "fit_sec": 123.21601966800017,
+ "clean": {
+  "rmse": 0.3745490312576294
+ },
+ "nan40": {
+  "rmse": 0.6080772876739502
+ }
+}

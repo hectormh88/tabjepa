@@ -1,0 +1,12 @@
+{
+ "dataset": "adult",
+ "seed": 0,
+ "variant": "col",
+ "anti_collapse": "sigreg",
+ "probe_val": 0.8661208152770996,
+ "probe_test": 0.8630501627922058,
+ "row_var_share": 0.9216327667236328,
+ "per_col_erank": 20.448357253746057,
+ "ood_colswap": 0.80643496,
+ "pretrain_sec": 348.76580674
+}

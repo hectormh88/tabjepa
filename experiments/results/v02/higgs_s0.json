@@ -1,0 +1,20 @@
+{
+ "dataset": "higgs",
+ "seed": 0,
+ "readout": "lp_ft_tabm_skip",
+ "leaderboard": {
+  "frozen_tabm": 0.5205754647262238,
+  "lp_ft_tabm": 0.5191944423833105,
+  "lp_ft_tabm_skip": 0.5181631941262829
+ },
+ "clean": {
+  "acc": 0.7271800101988781,
+  "logloss": 0.5216350764759431
+ },
+ "nan40": {
+  "acc": 0.6537480877103519,
+  "logloss": 0.6435162051710877
+ },
+ "pretrain_sec": 619.110818008,
+ "fit_sec": 1387.24476279
+}

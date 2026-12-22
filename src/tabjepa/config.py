@@ -115,6 +115,19 @@ class ResolvedConfig:
     ft_enc_lr: float = 5e-5
     ft_head_lr: float = 4e-4
 
+    # Missing-aware supervised training (`readout="masked_tabm" | "masked_tabm_gentle" | "masked_auto" | "masked_blend"`)
+    masked_prob: float = 0.5  # share of training rows that lose columns in each batch
+    masked_max_rate: float = 0.7  # those rows lose a U(0, max_rate) share of their columns
+    masked_val_rate: float = 0.4  # missing rate of the masked half of the early-stopping loss
+    masked_epochs: int = 40
+    masked_patience: int = 7
+    masked_min_steps: int = 1500  # small tables train for more (shorter) epochs to reach this many steps
+    masked_enc_lr: float = 4e-4
+    masked_head_lr: float = 1e-3
+    masked_gentle_enc_lr: float = 5e-5  # `masked_tabm_gentle`: stay close to the pretrained encoder
+    masked_gentle_head_lr: float = 8e-3
+    masked_ema_decay: float = 0.998
+
     # Superpowers
     missing_strategy: str = "auto"  # "auto", "latent", "median"
     ood_n_splits: int = 10
@@ -389,6 +402,7 @@ def resolve_config(
         cfg.mlp_hidden = 512 if profile.n_classes >= 20 else 256
 
     if preset == "fast":
+        cfg.masked_min_steps = 300
         cfg.mlp_max_epochs = 40
         cfg.lp_epochs = 30 if profile.n_samples < 5_000 else 20
         cfg.lp_patience = 8 if profile.n_samples < 5_000 else 6

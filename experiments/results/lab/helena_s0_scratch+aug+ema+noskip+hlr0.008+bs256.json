@@ -1,0 +1,16 @@
+{
+ "dataset": "helena",
+ "seed": 0,
+ "variant": "scratch+aug+ema+noskip+hlr0.008+bs256",
+ "val_loss": 2.5932892560958862,
+ "epochs": 25,
+ "fit_sec": 121.99790257699897,
+ "clean": {
+  "acc": 0.4030674846625767,
+  "logloss": 2.421907276527711
+ },
+ "nan40": {
+  "acc": 0.3334355828220859,
+  "logloss": 2.7087996218663224
+ }
+}

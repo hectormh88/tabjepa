@@ -18,6 +18,7 @@ from tabjepa.architecture import (
     FineTuneTabJEPA,
     FineTuneTabM,
     HLGaussCodec,
+    MissingAwareTabM,
     TabMHead,
     TabularJEPAEncoder,
     TabularJEPAPredictor,
@@ -29,13 +30,17 @@ from tabjepa.preprocess import TabularPreprocessor
 from tabjepa.pretrain import extract_embeddings, pretrain_tabjepa
 from tabjepa.readout import (
     HybridXGBReadout,
+    MaskedBlendReadout,
     TabMReadoutBundle,
     fit_frozen_mlp,
     fit_frozen_tabm,
     fit_hybrid_xgb,
     fit_lp_ft,
     fit_lp_ft_tabm,
+    fit_masked_blend,
+    fit_masked_tabm,
     predict_tabm_bundle,
+    require_xgboost,
 )
 from tabjepa.superpowers import (
     JEPALocOODDetector,
@@ -371,6 +376,8 @@ class BaseTabJEPA(BaseEstimator):
     ) -> "BaseTabJEPA":
         """Fit only the downstream readout head on top of an already-pretrained TabJEPA backbone."""
         self._check_pretrained()
+        if self.readout == "masked_blend":
+            require_xgboost(self.readout)
         dev = self.device_
         if dev.type == "cuda":
             torch.set_float32_matmul_precision(self.config_.tf32_matmul_precision)
@@ -384,8 +391,8 @@ class BaseTabJEPA(BaseEstimator):
         elif hasattr(self, "classes_"):
             delattr(self, "classes_")
 
-        X_tr_model, X_tr_raw, X_tr_ple, _ = self._prepare_views(X_tr_obj)
-        X_va_model, X_va_raw, X_va_ple, _ = self._prepare_views(X_va_obj)
+        X_tr_model, X_tr_raw, X_tr_ple, miss_tr = self._prepare_views(X_tr_obj)
+        X_va_model, X_va_raw, X_va_ple, miss_va = self._prepare_views(X_va_obj)
         y_tr = self.preprocessor_.transform_target(y_tr_orig)
         y_va = self.preprocessor_.transform_target(y_va_orig)
         w_tr, w_va = self._resolve_sample_weights(y_tr_orig, y_va_orig, sw_tr, sw_va)
@@ -422,6 +429,8 @@ class BaseTabJEPA(BaseEstimator):
             y_va=y_va,
             w_va=w_va,
             n_classes=n_classes,
+            miss_tr=miss_tr,
+            miss_va=miss_va,
         )
         return self
 
@@ -441,6 +450,8 @@ class BaseTabJEPA(BaseEstimator):
         y_va: np.ndarray,
         w_va: np.ndarray | None,
         n_classes: int,
+        miss_tr: np.ndarray,
+        miss_va: np.ndarray,
     ) -> None:
         cfg = self.config_
         pre = self.preprocessor_
@@ -455,6 +466,8 @@ class BaseTabJEPA(BaseEstimator):
                     candidates.append("hybrid_xgb")
                 except ImportError:
                     pass
+        elif cfg.readout in ("masked_auto", "masked_blend"):
+            candidates = ["masked_tabm", "masked_tabm_gentle"]
         else:
             candidates = [cfg.readout]
 
@@ -511,6 +524,24 @@ class BaseTabJEPA(BaseEstimator):
                     X_va_skip=X_va_ple,
                     emb_tr_cached=emb_tr,
                     emb_va_cached=emb_va,
+                    sample_weight_tr=w_tr,
+                    sample_weight_va=w_va,
+                )
+            elif cand in ("masked_tabm", "masked_tabm_gentle"):
+                obj, vl = fit_masked_tabm(
+                    self.target_encoder_,
+                    (X_tr_model, X_tr_ple, miss_tr),
+                    y_tr,
+                    (X_va_model, X_va_ple, miss_va),
+                    y_va,
+                    pre.task_type_,
+                    n_classes,
+                    cfg,
+                    self.random_state,
+                    dev,
+                    skip_slices=pre.ple_skip_slices_,
+                    raw_to_tok=pre.token_maps(cfg.n_reg_tokens)[1],
+                    gentle=cand == "masked_tabm_gentle",
                     sample_weight_tr=w_tr,
                     sample_weight_va=w_va,
                 )
@@ -582,7 +613,8 @@ class BaseTabJEPA(BaseEstimator):
             else:
                 raise ValueError(
                     f"Unknown readout {cand!r}. Choose from 'auto', 'frozen_tabm', 'lp_ft_tabm', "
-                    "'lp_ft_tabm_skip', 'frozen_mlp', 'lp_ft', 'lp_ft_skip', 'hybrid_xgb'."
+                    "'lp_ft_tabm_skip', 'masked_blend', 'masked_auto', 'masked_tabm', "
+                    "'masked_tabm_gentle', 'frozen_mlp', 'lp_ft', 'lp_ft_skip', 'hybrid_xgb'."
                 )
             leaderboard[cand] = float(vl)
             if self.verbose:
@@ -592,14 +624,39 @@ class BaseTabJEPA(BaseEstimator):
                 best_name = cand
                 best_obj = obj
 
+        if cfg.readout == "masked_blend":
+            best_obj, best_val = fit_masked_blend(
+                best_obj,
+                best_name,
+                (X_tr_raw, miss_tr),
+                y_tr,
+                (X_va_model, X_va_raw, X_va_ple, miss_va),
+                y_va,
+                pre.task_type_,
+                cfg,
+                self.random_state,
+                dev,
+                ohe_slices=pre.ohe_slices_,
+                sample_weight_tr=w_tr,
+                sample_weight_va=w_va,
+            )
+            best_name = "masked_blend"
+            leaderboard[best_name] = best_val
+            if self.verbose:
+                print(
+                    f"  [Readout] {best_name:16s} | val_loss={best_val:.5f} "
+                    f"({best_obj.weight:.2f} {best_obj.net_name} + {1 - best_obj.weight:.2f} xgb)",
+                    flush=True,
+                )
+
         self.readout_name_ = best_name
         self.readout_model_ = best_obj
         self.readout_val_loss_ = float(best_val)
         self.readout_leaderboard_ = leaderboard
 
         # Post-hoc calibration (Temperature Scaling) & Split Conformal calibration on val set
-        no_miss = np.zeros_like(X_va_model, dtype=bool)
-        va_raw, va_std, _ = self._predict_from_prepared(X_va_model, X_va_raw, X_va_ple, no_miss)
+        cal_miss = miss_va if best_name.startswith("masked_") else np.zeros_like(X_va_model, dtype=bool)
+        va_raw, va_std, _ = self._predict_from_prepared(X_va_model, X_va_raw, X_va_ple, cal_miss)
 
         if pre.task_type_ == "regression":
             self.temperature_ = 1.0
@@ -646,6 +703,8 @@ class BaseTabJEPA(BaseEstimator):
     ) -> "BaseTabJEPA":
         if reuse_pretrained and getattr(self, "is_pretrained_", False):
             return self.fit_head(X, y, sample_weight=sample_weight, eval_set=eval_set)
+        if self.readout == "masked_blend":
+            require_xgboost(self.readout)
 
         dev = _resolve_device(self.device)
         self.device_ = dev
@@ -665,7 +724,7 @@ class BaseTabJEPA(BaseEstimator):
             self.classes_ = pre.classes_
 
         X_tr_jepa, X_tr_raw, miss_tr = pre.transform(X_tr_obj)
-        X_va_jepa, X_va_raw, _ = pre.transform(X_va_obj)
+        X_va_jepa, X_va_raw, miss_va = pre.transform(X_va_obj)
         y_tr = pre.transform_target(y_tr_orig)
         y_va = pre.transform_target(y_va_orig)
         w_tr, w_va = self._resolve_sample_weights(y_tr_orig, y_va_orig, sw_tr, sw_va)
@@ -752,6 +811,8 @@ class BaseTabJEPA(BaseEstimator):
             y_va=y_va,
             w_va=w_va,
             n_classes=n_classes,
+            miss_tr=miss_tr,
+            miss_va=miss_va,
         )
 
         # 4) Calibrate zero-label JEPA-Loc OOD detector on clean training data
@@ -870,6 +931,10 @@ class BaseTabJEPA(BaseEstimator):
             if bundle.is_frozen:
                 emb = self._embed_for_inference(X_model, miss_mask, self.target_encoder_)
                 return predict_tabm_bundle(bundle, emb, self.device_)
+            if isinstance(bundle.model, MissingAwareTabM):
+                return predict_tabm_bundle(
+                    bundle, X_model, self.device_, X_skip=X_ple, miss_mask=miss_mask
+                )
             assert isinstance(bundle.model, FineTuneTabM)
             use_latent_imp = self.config_.missing_strategy == "latent" and bool(miss_mask.any())
             x_sk = X_ple if bundle.uses_ple_skip else None
@@ -881,6 +946,9 @@ class BaseTabJEPA(BaseEstimator):
             return predict_tabm_bundle(
                 bundle, X_model, self.device_, X_skip=x_sk, from_embeddings=False
             )
+
+        if isinstance(self.readout_model_, MaskedBlendReadout):
+            return self.readout_model_.predict(X_model, X_raw, X_ple, miss_mask, self.device_)
 
         if self.readout_name_ == "hybrid_xgb":
             assert isinstance(self.readout_model_, HybridXGBReadout)
@@ -931,7 +999,7 @@ class BaseTabJEPA(BaseEstimator):
 
     def _raw_to_probs(self, raw: np.ndarray) -> np.ndarray:
         """Convert readout output into uncalibrated class probabilities `[N, C]`."""
-        if isinstance(self.readout_model_, TabMReadoutBundle) or self.readout_name_ == "hybrid_xgb":
+        if isinstance(self.readout_model_, (TabMReadoutBundle, MaskedBlendReadout)) or self.readout_name_ == "hybrid_xgb":
             return raw.astype(np.float32, copy=False)
         if self.preprocessor_.task_type_ == "binary":
             p1 = 1.0 / (1.0 + np.exp(-np.clip(raw.astype(np.float64), -40.0, 40.0)))
@@ -1167,6 +1235,9 @@ class BaseTabJEPA(BaseEstimator):
                 if p.task_type == "regression"
                 else f", T={getattr(self, 'temperature_', 1.0):.3f}"
             )
+            if isinstance(self.readout_model_, MaskedBlendReadout):
+                ro = self.readout_model_
+                extra += f", {ro.weight:.2f} {ro.net_name} + {1 - ro.weight:.2f} xgb"
             lines.append(
                 f"  Readout   : selected='{self.readout_name_}' (val_loss={self.readout_val_loss_:.4f}{extra}) [{lb}]"
             )
@@ -1185,14 +1256,14 @@ class BaseTabJEPA(BaseEstimator):
         out_path.parent.mkdir(parents=True, exist_ok=True)
 
         hl_gauss_meta: dict[str, Any] | None = None
+        blend = self.readout_model_ if isinstance(self.readout_model_, MaskedBlendReadout) else None
+        tabm = blend.net if blend is not None else self.readout_model_
         if self.readout_name_ is None or self.readout_model_ is None:
             readout_payload: Any = None
-        elif isinstance(self.readout_model_, TabMReadoutBundle):
-            readout_payload = {
-                k: v.cpu() for k, v in self.readout_model_.model.state_dict().items()
-            }
-            if self.readout_model_.hl_gauss is not None:
-                h = self.readout_model_.hl_gauss
+        elif isinstance(tabm, TabMReadoutBundle):
+            readout_payload = {k: v.cpu() for k, v in tabm.model.state_dict().items()}
+            if tabm.hl_gauss is not None:
+                h = tabm.hl_gauss
                 hl_gauss_meta = {
                     "y_min": h.y_min_orig,
                     "y_max": h.y_max_orig,
@@ -1227,6 +1298,17 @@ class BaseTabJEPA(BaseEstimator):
             "readout_leaderboard": self.readout_leaderboard_,
             "readout_payload": readout_payload,
             "hl_gauss_meta": hl_gauss_meta,
+            "blend_meta": (
+                {
+                    "net_name": blend.net_name,
+                    "weight": blend.weight,
+                    "xgb": bytes(
+                        blend.xgb_model.get_booster()[: blend.xgb_model.best_iteration + 1].save_raw()
+                    ),
+                }
+                if blend is not None
+                else None
+            ),
             "temperature": float(getattr(self, "temperature_", 1.0)),
             "conformal_scores": getattr(self, "conformal_scores_", None),
             "conformal_adaptive": bool(getattr(self, "conformal_adaptive_", False)),
@@ -1241,7 +1323,7 @@ class BaseTabJEPA(BaseEstimator):
 
     @classmethod
     def load_model(cls, path: str | Path, device: str = "auto") -> "BaseTabJEPA":
-        """Load a saved `.tjepa` model file (v0.1 or v0.2), restoring exact precision parity."""
+        """Load a saved `.tjepa` model file (v0.1 to v0.3), restoring exact precision parity."""
         dev = _resolve_device(device)
         blob = torch.load(path, map_location=dev, weights_only=False)
         params = dict(blob["init_params"])
@@ -1348,11 +1430,13 @@ class BaseTabJEPA(BaseEstimator):
                 sigma_ratio=hl_meta["sigma_ratio"],
             ).to(dev)
 
+        blend_meta = blob.get("blend_meta")
+        net_name = blend_meta["net_name"] if blend_meta is not None else est.readout_name_
         if est.readout_name_ is None or blob["readout_payload"] is None:
             est.readout_model_ = None
         elif est.readout_name_ == "hybrid_xgb":
             est.readout_model_ = blob["readout_payload"]
-        elif est.readout_name_ in ("frozen_tabm", "lp_ft_tabm", "lp_ft_tabm_skip"):
+        elif net_name in ("frozen_tabm", "lp_ft_tabm", "lp_ft_tabm_skip", "masked_tabm", "masked_tabm_gentle"):
             out_dim = (
                 hl_gauss.n_bins
                 if hl_gauss is not None
@@ -1377,6 +1461,40 @@ class BaseTabJEPA(BaseEstimator):
                     is_frozen=True,
                     uses_ple_skip=False,
                 )
+            elif net_name.startswith("masked_tabm"):
+                ma_tm = MissingAwareTabM(
+                    _make_enc(),
+                    out_dim,
+                    pre.ple_skip_slices_,
+                    pre.token_maps(c.n_reg_tokens)[1],
+                    k=c.tabm_k,
+                    hidden_dim=c.mlp_hidden,
+                    n_hidden=c.tabm_layers,
+                    dropout=c.mlp_dropout,
+                    use_skip=net_name == "masked_tabm",
+                ).to(dev)
+                ma_tm.load_state_dict(blob["readout_payload"])
+                est.readout_model_ = TabMReadoutBundle(
+                    model=ma_tm.eval(),
+                    hl_gauss=hl_gauss,
+                    task_type=pre.task_type_,
+                    n_classes=n_classes,
+                    is_frozen=False,
+                    uses_ple_skip=True,
+                )
+                if blend_meta is not None:
+                    require_xgboost("masked_blend")
+                    from xgboost import XGBClassifier, XGBRegressor
+
+                    xgb = (XGBRegressor if pre.task_type_ == "regression" else XGBClassifier)(device="cpu")
+                    xgb.load_model(bytearray(blend_meta["xgb"]))
+                    est.readout_model_ = MaskedBlendReadout(
+                        net=est.readout_model_,
+                        net_name=net_name,
+                        xgb_model=xgb,
+                        weight=float(blend_meta["weight"]),
+                        ohe_slices=pre.ohe_slices_,
+                    )
             else:
                 use_skip = est.readout_name_ == "lp_ft_tabm_skip"
                 ft_tm = FineTuneTabM(
@@ -1532,13 +1650,13 @@ class TabJEPARegressor(RegressorMixin, BaseTabJEPA):
         """Predict conditional target quantiles `[N, len(quantiles)]` in original target units."""
         raw, sd, hl_probs = self._predict_full(X)
         q_list = [float(q) for q in quantiles]
-        if (
-            hl_probs is not None
-            and isinstance(self.readout_model_, TabMReadoutBundle)
-            and self.readout_model_.hl_gauss is not None
-        ):
+        ro = self.readout_model_
+        codec = ro.net.hl_gauss if isinstance(ro, MaskedBlendReadout) else getattr(ro, "hl_gauss", None)
+        if hl_probs is not None and codec is not None:
             hp_t = torch.from_numpy(hl_probs).to(self.device_)
-            qs_scaled = self.readout_model_.hl_gauss.probs_to_quantiles(hp_t, q_list).cpu().numpy()
+            qs_scaled = codec.probs_to_quantiles(hp_t, q_list).cpu().numpy()
+            if isinstance(ro, MaskedBlendReadout):  # keep the network's shape, centred on the blended mean
+                qs_scaled = qs_scaled + (raw - codec.probs_to_mean_std(hp_t)[0].cpu().numpy())[:, None]
             return (qs_scaled.astype(np.float64) * self.preprocessor_.y_std_ + self.preprocessor_.y_mean_).astype(
                 np.float32
             )
