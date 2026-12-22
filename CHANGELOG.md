@@ -5,6 +5,11 @@ All notable changes to `tabjepa` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Documentation:** corrected the "9/9 under 40% missingness" claim for `v0.2.0`. It only holds against XGBoost and LightGBM models trained on complete data. Against an XGBoost also trained with missing values, `v0.2.0` loses on all 8 datasets tested (5 random partitions each; ALOI not run). No code changes.
+
 ## [0.2.0] - 2026-12-20
 
 ### Added
@@ -28,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `preset="auto"` now selects `PLR + SIGReg` for wider classification tables ($D > 16$), `PLE + SIGReg` for compact classification, `PLE + SADL + HL-Gauss` for compact regression ($D \le 16$), `linear` for tiny tables ($N < 1000$), and runs the `TabM` readout tournament (`frozen_tabm`, `lp_ft_tabm`, `lp_ft_tabm_skip`).
-- Pure neural `TabJEPA v0.2.0` advances from **5/9 → 7/9** clean wins vs. XGBoost (**3/3 unseen OpenML**) and from **8/9 → 9/9** (XGBoost) / **7/9 → 9/9** (LightGBM) under 40% test-time missingness.
+- Pure neural `TabJEPA v0.2.0` advances from **5/9 → 7/9** clean wins vs. XGBoost (**3/3 unseen OpenML**) and from **8/9 → 9/9** (XGBoost) / **7/9 → 9/9** (LightGBM) under 40% test-time missingness, against GBDTs trained only on complete data (see the correction under *Unreleased*).
 - *(Ablation note: `ModernNCA` retrieval readouts and EMA-free `LeJEPA` were benchmarked across 5 real datasets and excluded because `TabM` and `SIGReg + EMA` strictly outperformed them in accuracy, 40% NaN resilience, and OOD detection.)*
 
 ## [0.1.0] - 2026-12-20

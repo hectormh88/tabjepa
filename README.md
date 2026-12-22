@@ -11,12 +11,14 @@
 `tabjepa` distills empirical laws discovered across **300+ controlled tabular JEPA experiments** ([`t-jepa-sadl-benchmark`](https://github.com/hectormh88/t-jepa-sadl-benchmark)) and 2025–2026 tabular & JEPA breakthroughs (**`LeJEPA / SIGReg`**, **`SADL`**, **`Tail-Aware PLE` & `PLR`**, **`TabM` BatchEnsemble**, **`HL-Gauss`**, **`Var-T-JEPA`**, **`360°-JEPA`**, **`CARE`**, **`JEPA-Loc`**, **`S²-JEPA`**) into a clean, modular PyTorch library designed to **rival and outperform XGBoost & LightGBM while adding 5 native superpowers**:
 
 1. **Reusable semi-supervised pretraining (`pretrain()` → `fit_head()` & `X_unlabeled`):** Pretrain once on unlabeled rows (even with VRAM-safe streaming on large tables), then attach multiple downstream classification or regression heads in seconds via `clone_pretrained().fit_head()`.
-2. **Native missing-value resilience (9/9 clean sweep vs. XGBoost & LightGBM):** When 40% of features drop out unexpectedly at inference (`NaN`) with zero retraining, `tabjepa v0.2` beats **both** `XGBoost-NaN` and `LightGBM-NaN` on **9/9 real datasets** (`+43.9 pp` on Bank Marketing, `+38.0 pp` on Adult, `+29.1 pp` on 1000-class ALOI, `+12.5 pp` on 100-class Helena, `2.83×` lower RMSE on Diamonds, `-32%` lower RMSE on California).
+2. **Native missing values at inference (`NaN`), with zero retraining:** When 40% of cells drop out unexpectedly at inference, `tabjepa v0.2` beats XGBoost and LightGBM models **trained only on complete data** on 9/9 datasets (vs. XGBoost: `+43.9 pp` on Bank Marketing, `+29.1 pp` on 1000-class ALOI, `+12.5 pp` on 100-class Helena). It does **not** beat an XGBoost that also saw missing values during training: see *Missing values: a fairer comparison* below.
 3. **Zero-label OOD & structural column diagnostics (`ood_score()`, `column_diagnostics()`):** `SIGReg + EMA` and `JEPA-Loc` deliver **`0.82–1.000` OOD AUROC** across all 9 real datasets (`1.000` on Helena & Jannis, `0.999` on ALOI & Diamonds, `0.995` on Credit Default, `0.985` on California) before seeing a single label.
 4. **Calibrated uncertainty, quantiles & guaranteed Conformal Prediction (`predict_uncertainty()`, `predict_quantiles()`, `predict_interval()`, `predict_set()`):** Parameter-efficient `TabM` ensembling + `HL-Gauss` distributional regression + automatic Temperature Scaling (`ECE 0.005–0.025`) + finite-sample Split Conformal Prediction hitting **`88.9%–91.6%` empirical coverage** at `alpha=0.10`.
 5. **Self-sparsifying embeddings & similarity search (`S²-JEPA`):** Produces ~90–95% sparse CSR row vectors for exact nearest-neighbor retrieval, lookalike search, and tabular RAG.
 
 ![TabJEPA v0.2.0 9-Dataset Benchmark vs. XGBoost & LightGBM](https://raw.githubusercontent.com/hectormh88/tabjepa/main/docs/figures/tabjepa_benchmark_9datasets.png)
+
+*Panel B: XGBoost and LightGBM were trained on complete data only and first met `NaN` at test time.*
 
 ---
 
@@ -137,7 +139,7 @@ Need automated search over pretraining objectives as well? Use `model.auto_tune(
 
 All numbers below were produced directly by running `tabjepa v0.2.0` (`preset="auto"`, `readout="auto"`, **zero manual hyperparameter tuning**) against XGBoost and LightGBM on identical train/val/test splits (`seed=0`, see [`benchmarks/run_benchmarks.py`](https://github.com/hectormh88/tabjepa/blob/main/benchmarks/run_benchmarks.py)):
 
-| Suite | Dataset (Task, Schema) | `v0.2` Auto Recipe | **TabJEPA v0.2 (pure)** | `v0.1.0` | **XGBoost** | **LightGBM** | **40% Missing (`v0.2` vs. `XGB` / `LGBM`)** | **OOD (`Noise` / `Swap`)** |
+| Suite | Dataset (Task, Schema) | `v0.2` Auto Recipe | **TabJEPA v0.2 (pure)** | `v0.1.0` | **XGBoost** | **LightGBM** | **40% Missing (`v0.2` vs. `XGB` / `LGBM` trained on complete data)** | **OOD (`Noise` / `Swap`)** |
 |---|---|---|---:|---:|---:|---:|---:|---:|
 | Standard | **Helena** *(100-cls, 27n)* | `PLR + SIGReg + lp_ft_tabm` | **`41.20%`** *(Bal 28.7%)* | `38.62%` | `36.95%` | `32.30%` | **`23.91%`** vs. `11.38%` / `4.52%` | **`1.000` / `1.000`** |
 | Standard | **ALOI** *(1000-cls, 128n)* | `PLR + SIGReg + lp_ft_tabm_skip` | **`97.34%`** *(ECE 0.005)* | `96.67%` | `95.29%` | `66.07%`* | **`51.69%`** vs. `22.57%` / `13.68%` | **`0.999` / `0.667`** |
@@ -153,15 +155,32 @@ All numbers below were produced directly by running `tabjepa v0.2.0` (`preset="a
 
 **Highlights from the 9-dataset evaluation (`v0.2.0`):**
 - Pure neural `TabJEPA v0.2 (preset="auto")` **beats XGBoost on 7/9 datasets** — including **3/3 completely unseen OpenML datasets** (`Diamonds`, `Bank Marketing`, `Credit Default`) — and improves over `v0.1.0` on **8/9 datasets** (with `+2.77 pp` on Jannis, `+2.58 pp` on Helena, `+1.13 pp` on Adult, `-10.9%` RMSE on California, `-3.6%` RMSE on Diamonds).
-- Under **40% random test-time missingness** (zero retraining), `TabJEPA v0.2` sweeps **9/9 vs. XGBoost-NaN** and **9/9 vs. LightGBM-NaN** (`+29.1 pp` on ALOI, `+12.5 pp` on Helena, `+43.9 pp` on Bank Marketing, `-32%` RMSE on California).
+- Under **40% random test-time missingness** (zero retraining), `TabJEPA v0.2` beats XGBoost and LightGBM **trained only on complete data** on 9/9 datasets. This does not hold against an XGBoost trained with missing values (next section).
 - **Calibration & Conformal Prediction:** Automatic Temperature Scaling delivers **`0.0048–0.0249` ECE** across all 7 classification datasets, while Split Conformal Prediction hits **`88.9%–91.6%` empirical coverage** at `alpha=0.10` (and `97.3%` on `ALOI` with single-class sets).
 - **Zero-label OOD (`JEPA-Loc`):** Reaches **`0.82–1.000` AUROC** on all 9 datasets without a single label.
+
+### Missing values: a fairer comparison
+
+*Correction (2026-12-22).* Earlier versions of this README presented the 40%-missing results as a "9/9 clean sweep". The numbers are correct, but both GBDTs had never seen a missing value during training. We repeated the test on 8 of the 9 datasets (ALOI was not run) with 5 new random partitions each, against an XGBoost tuned on the training data plus a copy of it with 40% missing cells. `TabJEPA v0.2` had the higher test loss in **all 40 comparisons**:
+
+| 40% missing cells (mean of 5 partitions) | TabJEPA v0.2 | XGBoost trained with missing values |
+|---|---:|---:|
+| Helena | `24.70%` | **`29.44%`** |
+| Jannis | `60.11%` | **`66.48%`** |
+| Higgs | `65.13%` | **`66.96%`** |
+| Adult | `83.55%` | **`84.16%`** |
+| Bank Marketing | `88.73%` | **`89.65%`** |
+| Credit Default | `80.52%` | **`81.03%`** |
+| California *(RMSE ↓)* | `0.992` | **`0.636`** |
+| Diamonds *(RMSE ↓)* | `2691` | **`1226`** |
+
+If you expect many missing cells at inference and can train for it, an XGBoost trained on a copy of the data with missing cells is currently the better choice. `v0.2` helps when the missingness is unexpected and retraining is not possible.
 
 ### Honest Trade-Offs: When to Use `tabjepa` vs. XGBoost / LightGBM
 
 | Scenario | Recommended Tool | Why |
 |---|---|---|
-| Medium-to-large tables, multiclass/dense manifolds, regression with uncertainty/quantiles, unlabeled data (`X_unlabeled`), multi-task reuse, noisy/missing inference data, OOD monitoring, or tabular retrieval | **`tabjepa`** (pure neural or `hybrid_xgb`) | Beats XGBoost on 7/9 clean benchmarks and 9/9 under 40% missingness, while natively providing calibrated uncertainty, conformal intervals/sets, zero-label OOD, and sparse retrieval. |
+| Medium-to-large tables, multiclass/dense manifolds, regression with uncertainty/quantiles, unlabeled data (`X_unlabeled`), multi-task reuse, noisy inference data, OOD monitoring, or tabular retrieval | **`tabjepa`** (pure neural or `hybrid_xgb`) | Beats XGBoost on 7/9 clean benchmarks, while natively providing calibrated uncertainty, conformal intervals/sets, zero-label OOD, and sparse retrieval. |
 | Ultra-fast CPU-only training (< 2s) or tiny clean tables (`N < 1,000`, zero missingness, no unlabeled data, no OOD/uncertainty needs) | **XGBoost / LightGBM** | GBDTs train in ~0.2–2s on CPU with minimal overhead when self-supervised representation learning and GPU acceleration aren't needed. |
 
 ---
