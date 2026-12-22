@@ -1,0 +1,17 @@
+{
+ "dataset": "california",
+ "partition": 1,
+ "readout": "lp_ft_tabm_skip",
+ "leaderboard": {
+  "frozen_tabm": 0.18561601732108457,
+  "lp_ft_tabm": 0.166712557499656,
+  "lp_ft_tabm_skip": 0.16207301966598123
+ },
+ "clean": {
+  "rmse": 0.378420626128686
+ },
+ "nan40": {
+  "rmse": 0.9178705689488059
+ },
+ "seconds": 216.88901376899958
+}

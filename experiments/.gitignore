@@ -1,0 +1,4 @@
+# Heavy or machine-specific experiment outputs
+*_preds.npz
+.frozen_src
+*.lock

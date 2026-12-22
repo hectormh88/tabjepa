@@ -1,0 +1,19 @@
+{
+ "dataset": "credit-default",
+ "partition": 1,
+ "readout": "lp_ft_tabm_skip",
+ "leaderboard": {
+  "frozen_tabm": 0.4283447604709201,
+  "lp_ft_tabm": 0.4278104519314236,
+  "lp_ft_tabm_skip": 0.427756340874566
+ },
+ "clean": {
+  "acc": 0.8184444444444444,
+  "logloss": 0.4252474685982177
+ },
+ "nan40": {
+  "acc": 0.8035555555555556,
+  "logloss": 0.4660180072320141
+ },
+ "seconds": 93.41677071099912
+}

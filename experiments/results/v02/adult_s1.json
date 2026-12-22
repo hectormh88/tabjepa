@@ -1,0 +1,20 @@
+{
+ "dataset": "adult",
+ "seed": 1,
+ "readout": "lp_ft_tabm_skip",
+ "leaderboard": {
+  "frozen_tabm": 0.2783533477002303,
+  "lp_ft_tabm": 0.2781088291195544,
+  "lp_ft_tabm_skip": 0.27487834824998403
+ },
+ "clean": {
+  "acc": 0.8673490276356193,
+  "logloss": 0.27860140582650667
+ },
+ "nan40": {
+  "acc": 0.8317297850562948,
+  "logloss": 0.34842013744871986
+ },
+ "pretrain_sec": 309.32624662499984,
+ "fit_sec": 645.1894684749996
+}

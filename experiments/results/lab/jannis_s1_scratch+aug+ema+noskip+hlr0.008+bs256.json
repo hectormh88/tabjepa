@@ -1,0 +1,16 @@
+{
+ "dataset": "jannis",
+ "seed": 1,
+ "variant": "scratch+aug+ema+noskip+hlr0.008+bs256",
+ "val_loss": 0.7027961611747742,
+ "epochs": 23,
+ "fit_sec": 316.8810266090004,
+ "clean": {
+  "acc": 0.7323859565321232,
+  "logloss": 0.6647370506451209
+ },
+ "nan40": {
+  "acc": 0.6760210174349176,
+  "logloss": 0.7590597897970656
+ }
+}

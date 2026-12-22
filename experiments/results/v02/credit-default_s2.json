@@ -1,0 +1,20 @@
+{
+ "dataset": "credit-default",
+ "seed": 2,
+ "readout": "lp_ft_tabm",
+ "leaderboard": {
+  "frozen_tabm": 0.4227721150716146,
+  "lp_ft_tabm": 0.42126957533094617,
+  "lp_ft_tabm_skip": 0.4245802273220486
+ },
+ "clean": {
+  "acc": 0.8213333333333334,
+  "logloss": 0.4375828767420372
+ },
+ "nan40": {
+  "acc": 0.8082222222222222,
+  "logloss": 0.46511394247073357
+ },
+ "pretrain_sec": 361.8951228959995,
+ "fit_sec": 486.699201978
+}

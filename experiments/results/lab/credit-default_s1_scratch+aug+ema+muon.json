@@ -1,0 +1,16 @@
+{
+ "dataset": "credit-default",
+ "seed": 1,
+ "variant": "scratch+aug+ema+muon",
+ "val_loss": 0.4326310455799103,
+ "epochs": 21,
+ "fit_sec": 102.75493025700052,
+ "clean": {
+  "acc": 0.8217777777777778,
+  "logloss": 0.4391830656942839
+ },
+ "nan40": {
+  "acc": 0.814,
+  "logloss": 0.45282755346344444
+ }
+}

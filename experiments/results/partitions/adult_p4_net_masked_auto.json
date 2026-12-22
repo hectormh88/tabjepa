@@ -1,0 +1,18 @@
+{
+ "dataset": "adult",
+ "partition": 4,
+ "readout": "masked_tabm",
+ "leaderboard": {
+  "masked_tabm": 0.2964803580495938,
+  "masked_tabm_gentle": 0.29795472565790526
+ },
+ "clean": {
+  "acc": 0.8708290685772774,
+  "logloss": 0.28217769190920217
+ },
+ "nan40": {
+  "acc": 0.8380757420675538,
+  "logloss": 0.3377121031257093
+ },
+ "seconds": 548.7765342189996
+}

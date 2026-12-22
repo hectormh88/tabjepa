@@ -1,0 +1,18 @@
+{
+ "dataset": "jannis",
+ "partition": 3,
+ "readout": "masked_tabm_gentle",
+ "leaderboard": {
+  "masked_tabm": 0.6857433824741901,
+  "masked_tabm_gentle": 0.6750302311341746
+ },
+ "clean": {
+  "acc": 0.7480296154764748,
+  "logloss": 0.6278281251642315
+ },
+ "nan40": {
+  "acc": 0.6989491282541199,
+  "logloss": 0.7189933333174836
+ },
+ "seconds": 1649.3404568490005
+}

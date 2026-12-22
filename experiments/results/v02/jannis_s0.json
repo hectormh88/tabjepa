@@ -1,0 +1,20 @@
+{
+ "dataset": "jannis",
+ "seed": 0,
+ "readout": "lp_ft_tabm",
+ "leaderboard": {
+  "frozen_tabm": 0.631381468297987,
+  "lp_ft_tabm": 0.626561784618989,
+  "lp_ft_tabm_skip": 0.6552799863521483
+ },
+ "clean": {
+  "acc": 0.7426558395032242,
+  "logloss": 0.6372235335627293
+ },
+ "nan40": {
+  "acc": 0.5907571053260091,
+  "logloss": 0.9126097641955262
+ },
+ "pretrain_sec": 734.908169492,
+ "fit_sec": 2250.3427344009997
+}

@@ -1,0 +1,16 @@
+{
+ "dataset": "credit-default",
+ "seed": 2,
+ "variant": "scratch+aug+ema",
+ "val_loss": 0.43046559393405914,
+ "epochs": 22,
+ "fit_sec": 111.48255896000046,
+ "clean": {
+  "acc": 0.8235555555555556,
+  "logloss": 0.43615130605171576
+ },
+ "nan40": {
+  "acc": 0.8144444444444444,
+  "logloss": 0.45193110497146366
+ }
+}

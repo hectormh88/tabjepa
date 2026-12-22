@@ -1,0 +1,20 @@
+{
+ "dataset": "helena",
+ "seed": 2,
+ "readout": "lp_ft_tabm",
+ "leaderboard": {
+  "frozen_tabm": 2.4914437136035756,
+  "lp_ft_tabm": 2.471681962276529,
+  "lp_ft_tabm_skip": 2.478334223273342
+ },
+ "clean": {
+  "acc": 0.4119631901840491,
+  "logloss": 2.4018884393627524
+ },
+ "nan40": {
+  "acc": 0.2469325153374233,
+  "logloss": 3.1570985135118246
+ },
+ "pretrain_sec": 466.9989367599992,
+ "fit_sec": 934.9650630859996
+}

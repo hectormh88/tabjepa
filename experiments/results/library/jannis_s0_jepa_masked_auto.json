@@ -1,0 +1,19 @@
+{
+ "dataset": "jannis",
+ "seed": 0,
+ "init": "jepa",
+ "fit_sec": 910.2710023990003,
+ "readout": "masked_tabm_gentle",
+ "leaderboard": {
+  "masked_tabm": 0.6951882348927274,
+  "masked_tabm_gentle": 0.6849239309277659
+ },
+ "clean": {
+  "acc": 0.739909242894674,
+  "logloss": 0.6464536786079407
+ },
+ "nan40": {
+  "acc": 0.6967996178648197,
+  "logloss": 0.7307490706443787
+ }
+}

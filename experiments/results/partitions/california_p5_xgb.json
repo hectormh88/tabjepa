@@ -1,0 +1,38 @@
+{
+ "dataset": "california",
+ "partition": 5,
+ "trials": 30,
+ "tuned": {
+  "cfg": {
+   "max_depth": 9,
+   "learning_rate": 0.05902819292901431,
+   "subsample": 0.6887554236657819,
+   "colsample_bytree": 0.7845640848887866,
+   "min_child_weight": 1.5207301047641426,
+   "reg_lambda": 3.909410109452055
+  },
+  "clean": {
+   "rmse": 0.3743407406679273
+  },
+  "nan40": {
+   "rmse": 1.1729816662565589
+  }
+ },
+ "tuned_nanaug": {
+  "cfg": {
+   "max_depth": 9,
+   "learning_rate": 0.05902819292901431,
+   "subsample": 0.6887554236657819,
+   "colsample_bytree": 0.7845640848887866,
+   "min_child_weight": 1.5207301047641426,
+   "reg_lambda": 3.909410109452055
+  },
+  "clean": {
+   "rmse": 0.37417119072269517
+  },
+  "nan40": {
+   "rmse": 0.625501999147369
+  }
+ },
+ "seconds": 60.560676004002744
+}

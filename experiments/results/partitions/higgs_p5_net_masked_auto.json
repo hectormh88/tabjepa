@@ -1,0 +1,18 @@
+{
+ "dataset": "higgs",
+ "partition": 5,
+ "readout": "masked_tabm_gentle",
+ "leaderboard": {
+  "masked_tabm": 0.5621187714883589,
+  "masked_tabm_gentle": 0.5615878294342211
+ },
+ "clean": {
+  "acc": 0.7337072921978582,
+  "logloss": 0.522872479506104
+ },
+ "nan40": {
+  "acc": 0.6756756756756757,
+  "logloss": 0.5956462245271471
+ },
+ "seconds": 1188.3413566710005
+}

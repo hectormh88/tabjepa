@@ -1,0 +1,19 @@
+{
+ "dataset": "jannis",
+ "partition": 5,
+ "readout": "lp_ft_tabm",
+ "leaderboard": {
+  "frozen_tabm": 0.6500674098096602,
+  "lp_ft_tabm": 0.6467714639959342,
+  "lp_ft_tabm_skip": 0.6709525575494322
+ },
+ "clean": {
+  "acc": 0.7535228086935754,
+  "logloss": 0.6294041384104145
+ },
+ "nan40": {
+  "acc": 0.6160735610222116,
+  "logloss": 0.873969115454762
+ },
+ "seconds": 1056.2059624489993
+}

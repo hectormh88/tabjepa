@@ -1,0 +1,18 @@
+{
+ "dataset": "helena",
+ "partition": 1,
+ "readout": "masked_tabm_gentle",
+ "leaderboard": {
+  "masked_tabm": 2.577491788337567,
+  "masked_tabm_gentle": 2.554824618474106
+ },
+ "clean": {
+  "acc": 0.4105828220858896,
+  "logloss": 2.4134299952655947
+ },
+ "nan40": {
+  "acc": 0.3380368098159509,
+  "logloss": 2.7046661060831005
+ },
+ "seconds": 907.6199818290006
+}

@@ -1,0 +1,16 @@
+{
+ "dataset": "diamonds",
+ "partition": 1,
+ "readout": "masked_tabm",
+ "leaderboard": {
+  "masked_tabm": 0.04969019589856122,
+  "masked_tabm_gentle": 0.05009643781938035
+ },
+ "clean": {
+  "rmse": 523.695526124688
+ },
+ "nan40": {
+  "rmse": 1150.9323330552804
+ },
+ "seconds": 733.3029599660003
+}

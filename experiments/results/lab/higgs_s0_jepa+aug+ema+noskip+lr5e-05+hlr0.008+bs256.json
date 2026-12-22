@@ -1,0 +1,16 @@
+{
+ "dataset": "higgs",
+ "seed": 0,
+ "variant": "jepa+aug+ema+noskip+lr5e-05+hlr0.008+bs256",
+ "val_loss": 0.5591838657855988,
+ "epochs": 24,
+ "fit_sec": 92.59293193200028,
+ "clean": {
+  "acc": 0.7314635390107088,
+  "logloss": 0.5226932767869119
+ },
+ "nan40": {
+  "acc": 0.6707802141764406,
+  "logloss": 0.5918665093966917
+ }
+}

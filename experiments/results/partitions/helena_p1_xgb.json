@@ -1,0 +1,42 @@
+{
+ "dataset": "helena",
+ "partition": 1,
+ "trials": 8,
+ "tuned": {
+  "cfg": {
+   "max_depth": 8,
+   "learning_rate": 0.028176021065562624,
+   "subsample": 0.8565312676557499,
+   "colsample_bytree": 0.9115797030883941,
+   "min_child_weight": 10.18590756621143,
+   "reg_lambda": 0.3964825973823033
+  },
+  "clean": {
+   "acc": 0.37622699386503067,
+   "logloss": 2.5920468327970885
+  },
+  "nan40": {
+   "acc": 0.11058282208588957,
+   "logloss": 4.249116231766544
+  }
+ },
+ "tuned_nanaug": {
+  "cfg": {
+   "max_depth": 8,
+   "learning_rate": 0.028176021065562624,
+   "subsample": 0.8565312676557499,
+   "colsample_bytree": 0.9115797030883941,
+   "min_child_weight": 10.18590756621143,
+   "reg_lambda": 0.3964825973823033
+  },
+  "clean": {
+   "acc": 0.37346625766871167,
+   "logloss": 2.6144702599774665
+  },
+  "nan40": {
+   "acc": 0.29616564417177915,
+   "logloss": 2.983042624574087
+  }
+ },
+ "seconds": 1665.439203041
+}

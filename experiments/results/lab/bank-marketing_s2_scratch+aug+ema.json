@@ -1,0 +1,16 @@
+{
+ "dataset": "bank-marketing",
+ "seed": 2,
+ "variant": "scratch+aug+ema",
+ "val_loss": 0.2200147956609726,
+ "epochs": 27,
+ "fit_sec": 145.60201491700082,
+ "clean": {
+  "acc": 0.9113830728398702,
+  "logloss": 0.1923037056995424
+ },
+ "nan40": {
+  "acc": 0.8957534650545562,
+  "logloss": 0.25427328546977873
+ }
+}

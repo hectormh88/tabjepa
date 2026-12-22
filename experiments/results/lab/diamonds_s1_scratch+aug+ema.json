@@ -1,0 +1,14 @@
+{
+ "dataset": "diamonds",
+ "seed": 1,
+ "variant": "scratch+aug+ema",
+ "val_loss": 0.049836864694952965,
+ "epochs": 40,
+ "fit_sec": 284.508842707,
+ "clean": {
+  "rmse": 532.547394302203
+ },
+ "nan40": {
+  "rmse": 1192.2725888505079
+ }
+}

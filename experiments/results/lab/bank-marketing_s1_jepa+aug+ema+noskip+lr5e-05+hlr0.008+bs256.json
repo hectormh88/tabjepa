@@ -1,0 +1,16 @@
+{
+ "dataset": "bank-marketing",
+ "seed": 1,
+ "variant": "jepa+aug+ema+noskip+lr5e-05+hlr0.008+bs256",
+ "val_loss": 0.22282274067401886,
+ "epochs": 34,
+ "fit_sec": 138.59941163099938,
+ "clean": {
+  "acc": 0.9096136832792686,
+  "logloss": 0.19570164557209108
+ },
+ "nan40": {
+  "acc": 0.8957534650545562,
+  "logloss": 0.2556588927917652
+ }
+}

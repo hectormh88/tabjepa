@@ -1,0 +1,17 @@
+{
+ "dataset": "diamonds",
+ "partition": 2,
+ "readout": "lp_ft_tabm_skip",
+ "leaderboard": {
+  "frozen_tabm": 0.01950128003908845,
+  "lp_ft_tabm": 0.01781468821049267,
+  "lp_ft_tabm_skip": 0.017361105807027037
+ },
+ "clean": {
+  "rmse": 538.258549847125
+ },
+ "nan40": {
+  "rmse": 2715.7430017562756
+ },
+ "seconds": 372.37361046500155
+}
