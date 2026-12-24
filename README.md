@@ -11,7 +11,7 @@
 `tabjepa` distills empirical laws discovered across **300+ controlled tabular JEPA experiments** ([`t-jepa-sadl-benchmark`](https://github.com/hectormh88/t-jepa-sadl-benchmark)) and 2025–2026 tabular & JEPA breakthroughs (**`LeJEPA / SIGReg`**, **`SADL`**, **`Tail-Aware PLE` & `PLR`**, **`TabM` BatchEnsemble**, **`HL-Gauss`**, **`Var-T-JEPA`**, **`360°-JEPA`**, **`CARE`**, **`JEPA-Loc`**, **`S²-JEPA`**) into a clean, modular PyTorch library designed to **rival and outperform XGBoost & LightGBM while adding 5 native superpowers**:
 
 1. **Reusable semi-supervised pretraining (`pretrain()` → `fit_head()` & `X_unlabeled`):** Pretrain once on unlabeled rows (even with VRAM-safe streaming on large tables), then attach multiple downstream classification or regression heads in seconds via `clone_pretrained().fit_head()`.
-2. **Native missing values at inference (`NaN`), with zero retraining:** When 40% of cells drop out unexpectedly at inference, `tabjepa v0.2` beats XGBoost and LightGBM models **trained only on complete data** on 9/9 datasets (vs. XGBoost: `+43.9 pp` on Bank Marketing, `+29.1 pp` on 1000-class ALOI, `+12.5 pp` on 100-class Helena). Against an XGBoost that also saw missing values during training, the default `readout="auto"` loses, but `readout="masked_blend"` (new in `v0.3`) wins on 8/8 datasets tested: see *Missing-aware readouts* below.
+2. **Native missing values at inference (`NaN`), with zero retraining:** When 40% of cells drop out unexpectedly at inference, `tabjepa v0.2` beats XGBoost and LightGBM models **trained only on complete data** on 9/9 datasets (vs. XGBoost: `+43.9 pp` on Bank Marketing, `+29.1 pp` on 1000-class ALOI, `+12.5 pp` on 100-class Helena). Against an XGBoost that also saw missing values during training, the default `readout="auto"` loses, but `readout="masked_blend"` (new in `v0.3`) wins on 6/8 datasets tested and ties on 2: see *Missing-aware readouts* below.
 3. **Zero-label OOD & structural column diagnostics (`ood_score()`, `column_diagnostics()`):** `SIGReg + EMA` and `JEPA-Loc` deliver **`0.82–1.000` OOD AUROC** across all 9 real datasets (`1.000` on Helena & Jannis, `0.999` on ALOI & Diamonds, `0.995` on Credit Default, `0.985` on California) before seeing a single label.
 4. **Calibrated uncertainty, quantiles & guaranteed Conformal Prediction (`predict_uncertainty()`, `predict_quantiles()`, `predict_interval()`, `predict_set()`):** Parameter-efficient `TabM` ensembling + `HL-Gauss` distributional regression + automatic Temperature Scaling (`ECE 0.005–0.025`) + finite-sample Split Conformal Prediction hitting **`88.9%–91.6%` empirical coverage** at `alpha=0.10`.
 5. **Self-sparsifying embeddings & similarity search (`S²-JEPA`):** Produces ~90–95% sparse CSR row vectors for exact nearest-neighbor retrieval, lookalike search, and tabular RAG.
@@ -148,22 +148,23 @@ Two new readouts for tables that may arrive with missing cells. Both are opt-in:
 | `"masked_auto"` | Trains encoder and TabM head end to end while hiding random columns behind a learned per-column mask token. Fits two profiles (`"masked_tabm"` and `"masked_tabm_gentle"`, which stays close to the pretrained encoder) and keeps the better one on validation. |
 | **`"masked_blend"`** *(recommended)* | `"masked_auto"` averaged with an XGBoost trained on the data plus a copy with 40% missing cells. One blending weight, chosen on validation. Needs `tabjepa[xgb]`. |
 
-**`masked_blend` vs. a tuned XGBoost**, 8 datasets × 5 random partitions. The rival is tuned on validation (31 configurations; 13 on Jannis, 9 on Helena). With missing cells, the rival is also trained on a copy of the data with 40% missing cells. *Δ loss* is the relative change in test log loss (squared error in regression), negative is better, with a 95% interval across partitions; bold means the whole interval favours `masked_blend`.
+**`masked_blend` vs. a tuned XGBoost**, 8 datasets × 5 random partitions. The rival is tuned on validation (31 configurations; 13 on Jannis, 9 on Helena). With missing cells, the rival is trained on the data plus ten copies of it, each with a different random 40% of the cells missing. *Δ loss* is the relative change in test log loss (squared error in regression), negative is better, with a 95% interval across partitions; bold means the whole interval favours `masked_blend`.
 
 | Dataset | XGBoost, complete data | `masked_blend` | Δ loss | XGBoost, 40% missing | `masked_blend` | Δ loss |
 |---|---:|---:|---:|---:|---:|---:|
-| Helena | `37.87%` | `41.21%` | **-6.9% [-7.4, -6.5]** | `29.44%` | `34.54%` | **-9.2% [-9.7, -8.6]** |
-| Jannis | `72.37%` | `74.56%` | **-6.4% [-7.2, -5.6]** | `66.48%` | `70.06%` | **-8.0% [-8.4, -7.6]** |
-| Higgs | `73.11%` | `73.50%` | **-1.3% [-1.8, -0.7]** | `66.96%` | `67.68%` | **-1.1% [-1.6, -0.5]** |
-| Adult | `87.17%` | `87.28%` | -0.0% [-0.8, +0.8] | `84.16%` | `84.32%` | **-0.7% [-1.3, -0.1]** |
-| Bank Marketing | `90.86%` | `91.19%` | **-4.3% [-4.8, -3.8]** | `89.65%` | `89.86%` | **-2.4% [-3.5, -1.2]** |
-| Credit Default | `82.12%` | `82.06%` | **-0.4% [-0.7, -0.0]** | `81.03%` | `81.29%` | **-1.1% [-1.5, -0.7]** |
-| California *(RMSE ↓)* | `0.3855` | `0.3673` | **-9.1% [-12.9, -5.4]** | `0.6361` | `0.6086` | **-8.5% [-11.0, -5.9]** |
-| Diamonds *(RMSE ↓)* | `534.1` | `517.3` | **-6.2% [-8.4, -4.0]** | `1225.7` | `1177.7` | **-7.7% [-9.5, -5.9]** |
+| Helena | `37.87%` | `41.21%` | **-6.9% [-7.4, -6.5]** | `30.19%` | `34.54%` | **-8.4% [-9.0, -7.9]** |
+| Jannis | `72.37%` | `74.56%` | **-6.4% [-7.2, -5.6]** | `66.80%` | `70.06%` | **-7.5% [-7.9, -7.1]** |
+| Higgs | `73.11%` | `73.50%` | **-1.3% [-1.8, -0.7]** | `67.34%` | `67.68%` | **-0.5% [-0.7, -0.4]** |
+| Adult | `87.17%` | `87.28%` | -0.0% [-0.8, +0.8] | `84.22%` | `84.32%` | +0.1% [-1.0, +1.1] |
+| Bank Marketing | `90.86%` | `91.19%` | **-4.3% [-4.8, -3.8]** | `89.81%` | `89.86%` | **-1.2% [-2.2, -0.2]** |
+| Credit Default | `82.12%` | `82.06%` | **-0.4% [-0.7, -0.0]** | `81.14%` | `81.29%` | **-0.8% [-1.2, -0.5]** |
+| California *(RMSE ↓)* | `0.3855` | `0.3673` | **-9.1% [-12.9, -5.4]** | `0.6074` | `0.6086` | +0.4% [-2.6, +3.4] |
+| Diamonds *(RMSE ↓)* | `534.1` | `517.3` | **-6.2% [-8.4, -4.0]** | `1190.5` | `1177.7` | **-2.1% [-3.9, -0.4]** |
 
-- **Complete data:** wins on 7/8, ties on Adult. On Credit Default the loss is lower but accuracy is not. **40% missing cells:** wins on 8/8.
+- **Complete data:** wins on 7/8, ties on Adult. On Credit Default the loss is lower but accuracy is not. **40% missing cells:** wins on 6/8, ties on Adult and California.
+- **Correction (2026-12-24):** this README used to say 8/8 with missing cells. That rival had seen a single masked copy of the data. Ten copies cut its loss by 8.8% on California, 5.7% on Diamonds and 0.2–1.2% on the rest. With complete data, if the rival may also use those copies, Adult goes from a tie to a slight loss (`+0.2%`); the other seven results hold.
 - **vs. `v0.2` `readout="auto"`:** better on 8/8 with missing cells. On complete data it is better on 6/8, tied on Higgs and slightly worse on Jannis (`+1.1%` loss).
-- **Alone (`masked_auto`, no XGBoost):** wins on 5/8 with complete data (loses on Adult, `+1.4%`) and on 7/8 with missing cells.
+- **Alone (`masked_auto`, no XGBoost):** wins on 5/8 with complete data (loses on Adult, `+1.4%`) and on 5/8 with missing cells (ties on Adult, Bank Marketing and California).
 - **Cost:** two fine-tuning runs plus one XGBoost. On Adult (one GPU), `masked_auto` took 133 s and `auto` 129 s; the XGBoost added about 3 s.
 
 *Limits:* these are the same tables used to design the readouts, only split differently. Missing cells are removed at random, which real data rarely matches. In regression, conformal intervals cover about 76% instead of 90% when 40% of the cells are missing (measured on `masked_tabm`). We have not compared against TabPFN or CatBoost. Method, full tables and negative results: [`experiments/`](https://github.com/hectormh88/tabjepa/tree/main/experiments) (report in Spanish).
@@ -209,13 +210,13 @@ All numbers below were produced directly by running `tabjepa v0.2.0` (`preset="a
 | California *(RMSE ↓)* | `0.992` | **`0.636`** |
 | Diamonds *(RMSE ↓)* | `2691` | **`1226`** |
 
-If you expect missing cells at inference, use `readout="masked_blend"`, or an XGBoost trained on a copy of the data with missing cells. `readout="auto"` only helps when the missingness is unexpected and retraining is not possible.
+If you expect missing cells at inference, use `readout="masked_blend"`, or an XGBoost trained on the data plus several copies with different missing cells, which tied with it on 2 of 8 datasets. `readout="auto"` only helps when the missingness is unexpected and retraining is not possible.
 
 ### Honest Trade-Offs: When to Use `tabjepa` vs. XGBoost / LightGBM
 
 | Scenario | Recommended Tool | Why |
 |---|---|---|
-| Medium-to-large tables, multiclass/dense manifolds, regression with uncertainty/quantiles, unlabeled data (`X_unlabeled`), multi-task reuse, noisy inference data, missing values at inference (`masked_blend`), OOD monitoring, or tabular retrieval | **`tabjepa`** | `masked_blend` beats a tuned XGBoost on 7/8 datasets with complete data and 8/8 with 40% missing cells, while natively providing calibrated uncertainty, conformal intervals/sets, zero-label OOD, and sparse retrieval. |
+| Medium-to-large tables, multiclass/dense manifolds, regression with uncertainty/quantiles, unlabeled data (`X_unlabeled`), multi-task reuse, noisy inference data, missing values at inference (`masked_blend`), OOD monitoring, or tabular retrieval | **`tabjepa`** | `masked_blend` beats a tuned XGBoost on 7/8 datasets with complete data and 6/8 with 40% missing cells, while natively providing calibrated uncertainty, conformal intervals/sets, zero-label OOD, and sparse retrieval. |
 | Ultra-fast CPU-only training (< 2s) or tiny clean tables (`N < 1,000`, zero missingness, no unlabeled data, no OOD/uncertainty needs) | **XGBoost / LightGBM** | GBDTs train in ~0.2–2s on CPU with minimal overhead when self-supervised representation learning and GPU acceleration aren't needed. |
 
 ---

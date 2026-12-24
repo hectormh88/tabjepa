@@ -12,6 +12,8 @@ Las cifras principales son la media de **cinco particiones aleatorias nuevas** p
 4. **JEPA no ayuda siempre.** Aporta entre un 1% y un 4% en las dos tablas numéricas anchas, es neutro en casi todas las demás y perjudica un poco en Adult. Esta parte solo se midió en la partición original.
 5. **La afirmación «9/9 con 40% de valores vacíos» del README no se sostiene** frente a un XGBoost entrenado con huecos: la v0.2 pierde en las 40 comparaciones.
 
+> **Corrección del 24 de diciembre de 2026.** Con celdas vacías, `masked_blend` gana en 6 de 8 datasets, no en 8, y empata en Adult y California. El XGBoost de este informe vio una sola copia con huecos de cada fila. Con diez copias de huecos distintos, su pérdida baja un 8,8% en California, un 5,7% en Diamonds y entre un 0,2% y un 1,2% en el resto. La red sola pasa de 7 a 5. Esto corrige las conclusiones 1 y 2; el resto del informe conserva las cifras originales.
+
 ## Qué hay de nuevo en la librería
 
 Cuatro readouts opcionales. `readout="auto"` y el resto de valores por defecto no cambian.
@@ -101,7 +103,7 @@ La primera ronda usó solo la partición original, con tres semillas y menos con
 
 La columna «Mezcla» usa un XGBoost ajustado para cada escenario, demasiado costoso para una librería. `readout="masked_blend"` lo simplifica: un solo XGBoost, sin ajustar, entrenado con los datos y una copia con 40% de celdas vacías, y un único peso. El diseño se eligió solo con datos de validación; probar cinco configuraciones de XGBoost mejoraba 0,14 puntos de media y tardaba entre 3 y 8 veces más.
 
-El resultado se mantiene: 7 de 8 con datos completos y 8 de 8 con celdas vacías. Las cifras están en la sección `masked_blend` de [TABLAS.md](TABLAS.md). Salen de combinar las predicciones guardadas de `masked_auto` con el XGBoost que entrena la librería. En cuatro particiones entrenadas de principio a fin con la API pública, la diferencia fue como mucho del 0,06%.
+El resultado se mantiene: 7 de 8 con datos completos y 8 de 8 con celdas vacías (6 de 8 frente a un rival más fuerte: ver la corrección tras las conclusiones). Las cifras están en la sección `masked_blend` de [TABLAS.md](TABLAS.md). Salen de combinar las predicciones guardadas de `masked_auto` con el XGBoost que entrena la librería. En cuatro particiones entrenadas de principio a fin con la API pública, la diferencia fue como mucho del 0,06%.
 
 ## Frente a la v0.2
 

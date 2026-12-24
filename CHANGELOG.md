@@ -7,11 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Documentation:** `masked_blend` beats a tuned XGBoost with 40% missing cells on 6/8 datasets, not 8/8 (it ties on Adult and California). The earlier rival was trained on a single masked copy of the data; the new one sees ten copies with different missing cells. `masked_auto` alone goes from 7/8 to 5/8. No code changes.
+
 ## [0.3.0] - 2026-12-22
 
 ### Added
 - **Missing-aware readouts (opt-in):** end-to-end training that hides random columns behind a learned per-column mask token, with an exponential moving average of the weights and early stopping on clean + masked validation loss.
-  - `readout="masked_blend"` *(recommended, needs `tabjepa[xgb]`)*: `masked_auto` averaged with an XGBoost trained on the data plus a copy with 40% missing cells; one weight chosen on validation. Against a tuned XGBoost on 8 datasets × 5 random partitions it wins on 7/8 with complete data (ties on Adult) and on 8/8 with 40% missing cells, where the rival is also trained with missing cells.
+  - `readout="masked_blend"` *(recommended, needs `tabjepa[xgb]`)*: `masked_auto` averaged with an XGBoost trained on the data plus a copy with 40% missing cells; one weight chosen on validation. Against a tuned XGBoost on 8 datasets × 5 random partitions it wins on 7/8 with complete data (ties on Adult) and on 8/8 with 40% missing cells, where the rival is also trained with missing cells (6/8 against a stronger rival: see the correction under *Unreleased*).
   - `readout="masked_auto"`: trains `masked_tabm` and `masked_tabm_gentle` (stays close to the pretrained encoder; suits wide numeric tables) and keeps the better one on validation.
   - `masked_tabm` also works with `pretrain_epochs=0`.
 - `experiments/`: scripts, results and report (in Spanish) behind these numbers. Not included in the PyPI package.
