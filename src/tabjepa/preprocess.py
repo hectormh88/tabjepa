@@ -197,7 +197,7 @@ class TabularPreprocessor:
         self.num_median_scaled_: dict[int, float] = {}
         self.num_median_raw_: dict[int, float] = {}
 
-        # v0.2: Tail-Aware PLE bins & Quantile-Normal tables (fit strictly on training numericals)
+        # Tail-Aware PLE bins & Quantile-Normal tables (fit strictly on training numericals)
         self.ple_n_bins_: int = int(ple_n_bins)
         self.ple_left_: np.ndarray | None = None
         self.ple_inv_width_: np.ndarray | None = None
@@ -211,7 +211,7 @@ class TabularPreprocessor:
         self.cat_vocab_: dict[int, dict[Any, int]] = {}
         self.cat_mode_id_: dict[int, int] = {}
         self.cat_freq_: dict[int, list[float]] = {}
-        # v0.4: Pure-NumPy out-of-fold empirical-Bayes target encoding for high-cardinality (>128) cols
+        # Pure-NumPy out-of-fold empirical-Bayes target encoding for high-cardinality (>128) cols
         self.te_table_: dict[int, np.ndarray] = {}
         self._te_oof_: dict[int, np.ndarray] = {}
         self.ohe_slices_: list[tuple[int, int]] = []
@@ -364,7 +364,7 @@ class TabularPreprocessor:
                 f_clean = np.where(miss, cmed, f)
                 scaled_num_cols.append(((f_clean - cmin) * scale).astype(np.float32))
 
-        # Fit v0.2 Tail-Aware PLE bins & Quantile-Normal tables strictly on training numericals
+        # Fit Tail-Aware PLE bins & Quantile-Normal tables strictly on training numericals
         n_rows_fit = len(cols[0]) if cols else 0
         eff_bins = 16 if len(self.num_indices_) > 64 else int(self.ple_n_bins)
         eff_bins = max(4, min(eff_bins, max(4, n_rows_fit // 20)))
@@ -385,7 +385,7 @@ class TabularPreprocessor:
         if y is not None:
             self.fit_target(y, task_type=task_type)
 
-        # v0.4: Fit leak-free 5-fold out-of-fold empirical-Bayes target encoding for high-cardinality (>128) cols
+        # Fit leak-free 5-fold out-of-fold empirical-Bayes target encoding for high-cardinality (>128) cols
         if y is not None and len(cat_train_keys) > 0 and n_rows_fit >= 10:
             y_enc = self.transform_target(y)
             n_cls = len(self.classes_) if self.classes_ is not None else 1

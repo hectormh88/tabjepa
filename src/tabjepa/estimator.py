@@ -1494,7 +1494,7 @@ class BaseTabJEPA(BaseEstimator):
 
     @classmethod
     def load_model(cls, path: str | Path, device: str = "auto") -> "BaseTabJEPA":
-        """Load a saved `.tjepa` model file (v0.1 to v0.4), restoring exact precision parity."""
+        """Load a saved `.tjepa` model file, restoring exact precision parity across versions."""
         dev = _resolve_device(device)
         blob = torch.load(path, map_location=dev, weights_only=False)
         params = dict(blob["init_params"])

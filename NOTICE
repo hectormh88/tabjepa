@@ -86,6 +86,72 @@ upon the following open-source projects, benchmarks, and scientific papers:
     Assran et al., "Self-Supervised Learning from Images with a Joint-Embedding
     Predictive Architecture" (CVPR 2023, arXiv:2301.08243)
 
+19. SALT (Static-teacher Asymmetric Latent Training)
+    "Rethinking JEPA: Compute-Efficient Video SSL with Frozen Teachers"
+    (arXiv:2509.24317)
+
+20. V-JEPA 2.1 (Deep Self-Supervision & Dense Predictive Loss)
+    "V-JEPA 2.1: Unlocking Dense Representations in Video Self-Supervised Learning"
+    (arXiv:2603.14482)
+
+21. Le MuMo JEPA (Multi-Modal Learnable Fusion Tokens)
+    "Le MuMo JEPA: Multi-Modal Self-Supervised Representation Learning with
+    Learnable Fusion Tokens" (arXiv:2603.24327)
+
+22. M3-JEPA (Disentangled Modality-Gated Multimodal Alignment)
+    Lei et al., "M3-JEPA: Multimodal Alignment via Multi-gate MoE based on the
+    Joint-Embedding Predictive Architecture" (ICML 2025, arXiv:2409.05929)
+
+23. AC-JEPA (SFT-Compatible Anchored Cross-Modal JEPA)
+    Hong et al., "AC-JEPA: Anchored Cross-Modal Joint-Embedding Predictive
+    Architecture for Visual-to-Symbolic Translation" (arXiv:2610.36493)
+
+24. Resilient Vision-Tabular Multimodal Learning under Modality Missingness
+    Caruso, Guarrasi & Soda (arXiv:2605.12031)
+
+25. CARAT (Source-Learned Reliance for Selective Multimodal TTA)
+    Mohapatra, Sui, Yang, Lundell, Xia & Zhu, "Source-Learned Reliance for
+    Selective Test-Time Adaptation of Multimodal Time Series"
+    (arXiv:2610.07499)
+
+26. SuMi (Stable Test-Time Adaptation under Complex Multimodal Noises)
+    Guo & Jin, "Smoothing the Shift: Towards Stable Test-Time Adaptation under
+    Complex Multimodal Noises" (ICLR 2025)
+
+27. JEPA-TTT (Persistent Test-Time Training of Latent World Models)
+    "Persistent Test-Time Training of Latent World Models for Planning under
+    Dynamics Shifts" (2026)
+
+28. Perception Encoder (Intermediate ViT Layer Feature Extraction)
+    Bolya et al., "Perception Encoder: The best visual embeddings are not at
+    the output of the network" (arXiv:2504.13181)
+
+29. MulTaBench (Multimodal Tabular Learning Benchmark)
+    Arazi et al., "MulTaBench: Benchmarking Multimodal Tabular Learning with
+    Text and Image" (arXiv:2605.10616)
+
+30. MMView (Multiview Ensembles & Frozen-vs-LoRA Probe Gap Analysis)
+    Yandex Research, "Mixing Beats Cross-Fitting: Multiview Ensembles for
+    Multimodal Tabular Learning" (2026)
+
+31. Optional Runtime Vision Foundation Backbones (NOT bundled in tabjepa;
+    downloaded directly by the user via Hugging Face / timm when using
+    `tabjepa[vision]`, subject to each model's own license and usage terms):
+    - DINOv2 (`facebook/dinov2-base`, Apache-2.0):
+      Oquab et al., "DINOv2: Learning Robust Visual Features without Supervision"
+      (arXiv:2304.07193)
+    - DINOv3 (`timm/vit_base_patch16_dinov3.lvd1689m`):
+      Siméoni et al., "DINOv3" (arXiv:2508.10104)
+    - RAD-DINO (`microsoft/rad-dino`, Microsoft Health Futures, research-only /
+      non-clinical usage terms):
+      Pérez-García, Sharma, Bond-Taylor et al., "Exploring Scalable Medical
+      Image Encoders Beyond Text Supervision" (Nature Machine Intelligence, 2025)
+    - SigLIP 2 (`google/siglip2-base-patch16-224`, Apache-2.0):
+      Tschannen et al., "SigLIP 2: Multilingual Vision-Language Encoders with
+      Improved Semantic Understanding, Localization, and Dense Features"
+      (arXiv:2502.14786)
+
 Development Transparency:
 Parts of the engineering, benchmarking, and test suite for tabjepa were
-developed with assistance from Gemini 4 Neon via Google Antigravity.
+developed with assistance from Gemini 4 Neon via Google Antigravity and
+Opus 5.6 via Claude Code.

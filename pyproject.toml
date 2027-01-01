@@ -4,16 +4,19 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tabjepa"
-version = "0.4.0"
-description = "Self-supervised Tabular Joint-Embedding Predictive Architecture (TabJEPA) with XGBoost-style API, joint semi-supervised co-training, unsupervised test-time adaptation, zero-label OOD detection, conformal uncertainty, and self-sparsifying retrieval codes."
+version = "0.5.0"
+description = "Self-supervised Tabular and Multimodal Vision-Tabular Joint-Embedding Predictive Architecture (TabJEPA) with XGBoost-style API, semi-supervised co-training, unsupervised test-time adaptation, zero-label OOD detection, conformal uncertainty, and self-sparsifying retrieval codes."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 authors = [{ name = "Héctor Martínez" }]
 requires-python = ">=3.10"
 keywords = [
     "tabular",
+    "multimodal",
+    "vision",
     "deep-learning",
     "jepa",
+    "cross-modal-jepa",
     "self-supervised-learning",
     "sadl",
     "ood-detection",
@@ -43,7 +46,21 @@ dependencies = [
 [project.optional-dependencies]
 pandas = ["pandas>=2.0.0"]
 xgb = ["xgboost>=2.0.0"]
+vision = [
+    "pillow>=10.4.0",
+    "torchvision>=0.19.0",
+    "transformers>=4.46.0",
+    "timm>=1.0.15",
+]
 all = ["pandas>=2.0.0", "xgboost>=2.0.0"]
+full = [
+    "pandas>=2.0.0",
+    "xgboost>=2.0.0",
+    "pillow>=10.4.0",
+    "torchvision>=0.19.0",
+    "transformers>=4.46.0",
+    "timm>=1.0.15",
+]
 dev = [
     "pytest>=8.0.0",
     "ruff>=0.8.0",

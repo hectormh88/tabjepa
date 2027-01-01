@@ -43,6 +43,7 @@ from sklearn.model_selection import train_test_split
 from xgboost import XGBClassifier, XGBRegressor
 
 from tabjepa import TabJEPAClassifier, TabJEPARegressor
+from tabjepa import __version__ as TABJEPA_VERSION
 from tabjepa.preprocess import TabularPreprocessor
 from tabjepa.superpowers import compute_ece
 
@@ -389,6 +390,9 @@ def benchmark_one_dataset(
     tj_ood_noise = float(roc_auc_score(y_ood, np.concatenate([s_id, s_noise])))
     tj_ood_swap = float(roc_auc_score(y_ood, np.concatenate([s_id, s_swap])))
 
+    # Amplitude-gated representation health
+    rep_health = model.representation_health(X_te_sub)
+
     # S²-JEPA sparse index
     model.fit_sparse_index()
     assert model.sparse_index_ is not None
@@ -429,6 +433,7 @@ def benchmark_one_dataset(
             "td_ratio": round(model.profile_.td_ratio(model.config_.d_model, model.config_.n_reg_tokens), 3),
             "num_embedding": model.config_.num_embedding,
             "anti_collapse": model.config_.anti_collapse,
+            "use_no_dropout_reg": bool(model.config_.use_no_dropout_reg),
             "regression_loss": model.config_.regression_loss,
             "visible_weight": model.config_.visible_weight,
             "feature_suppression": model.config_.feature_suppression,
@@ -442,6 +447,11 @@ def benchmark_one_dataset(
             "uncertainty_conformal": conformal_info,
             "ood_noise_auc": round(tj_ood_noise, 4),
             "ood_colswap_auc": round(tj_ood_swap, 4),
+            "representation_health": {
+                "dead_dims_pct": round(float(rep_health["dead_dims_pct"]), 4),
+                "gated_rankme": round(float(rep_health["gated_rankme"]), 2),
+                "amplitude_collapsed": bool(rep_health["amplitude_collapsed"]),
+            },
             "s2_sparsity": round(s2_sparsity, 4),
             "pretrain_time_sec": round(model.pretrain_time_sec_, 2),
             "total_time_sec": round(tabjepa_time, 2),
@@ -488,7 +498,12 @@ def benchmark_one_dataset(
 
 def run_standard6(data_dir: Path, datasets: list[str], seed: int) -> None:
     out_path = RESULTS_DIR / "bench_standard6.json"
-    existing: dict[str, Any] = json.loads(out_path.read_text()) if out_path.exists() else {"suite": "standard6", "seed": seed, "datasets": {}}
+    existing: dict[str, Any] = (
+        json.loads(out_path.read_text())
+        if out_path.exists()
+        else {"suite": "standard6", "seed": seed, "datasets": {}}
+    )
+    existing["tabjepa_version"] = TABJEPA_VERSION
 
     for name in datasets:
         z = np.load(data_dir / f"{name}.npz", allow_pickle=True)
@@ -517,7 +532,12 @@ def run_standard6(data_dir: Path, datasets: list[str], seed: int) -> None:
 
 def run_unseen(datasets: list[str], seed: int) -> None:
     out_path = RESULTS_DIR / "bench_unseen.json"
-    existing: dict[str, Any] = json.loads(out_path.read_text()) if out_path.exists() else {"suite": "unseen", "seed": seed, "datasets": {}}
+    existing: dict[str, Any] = (
+        json.loads(out_path.read_text())
+        if out_path.exists()
+        else {"suite": "unseen", "seed": seed, "datasets": {}}
+    )
+    existing["tabjepa_version"] = TABJEPA_VERSION
 
     specs: dict[str, tuple[int, str]] = {
         "bank-marketing": (1461, "binary"),

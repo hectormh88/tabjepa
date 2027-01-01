@@ -5,6 +5,23 @@ All notable changes to `tabjepa` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2027-01-01
+
+### Added
+- **Multimodal Tabular + Vision JEPA (`TabJEPAMultimodalClassifier`, `TabJEPAMultimodalRegressor`, `BaseTabJEPAMultimodal`):**
+  - Unified `MM-JEPA v3` architecture validated across **66 controlled GPU runs** on 3 public MulTaBench datasets (**CheXpert** 15,000 unique-patient chest X-rays, **PetFinder** 14,652 pet portraits + metadata, **DVM-Car** 20,000 vehicles + pricing metadata) × 2 label regimes (`full`, `semi300`) × 3 seeds × 5 axes + real pixel-level scanner/camera shift TTA.
+  - **Optional `tabjepa[vision]` extra (`pillow`, `torchvision`, `transformers`, `timm`) + `tabjepa[full]` extra:** Core `tabjepa` dependencies remain untouched (`torch`, `numpy`, `scipy`, `scikit-learn` only). Precomputed visual token arrays `(N, 65, D)`, `(N, 17, D)`, `(N, D)` run with **zero vision dependencies**.
+  - **Pluggable Multi-Layer `8×8` Frozen Vision Extractor (`VisionFeatureExtractor`, `VISION_BACKBONES`):** Built-in aliases `"dinov2"` (`facebook/dinov2-base`), `"dinov3"` (`timm/vit_base_patch16_dinov3.lvd1689m`), `"rad-dino"` (`microsoft/rad-dino`, `518×518` chest X-rays), `"siglip2"` (`google/siglip2-base-patch16-224`), plus any custom Hugging Face or `"timm:<model>"` ID. Supports `image_col` directly inside pandas DataFrames or explicit `images=...` (paths, `PIL.Image`, or precomputed arrays).
+  - **Tabular-Conditioned Fine `8×8` Spatial Cross-Attention + Coarse Cross-Modal JEPA Transformer:** 4 learnable Fusion Tokens (`Le MuMo`) + PLE/Linear tabular tokens + 17 coarse visual tokens (`1 CLS + 4×4`), while Fusion Tokens attend directly over all 64 fine `8×8` multi-layer patches (`Perception Encoder` insight). Disentangled `M3-JEPA` modality-gated readout feeds `TabMHead` (`k=16` BatchEnsemble).
+  - **Live `AC-JEPA` + `V-JEPA 2.1` Deep+Dense `SALT` Co-Training + `15%` Modality Dropout:** Trains from scratch with frozen variance-preserving orthonormal PCA visual anchor (single global RMS scalar — never per-dim whitened) and `SIGReg` (`no_dropout`) on `[Fusion, Tabular]`. Delivers calibrated `Tab → Vis` SALT imputation when images are missing (`images=None` or `img_valid=False`) and MNAR-guarded (`col_train_miss_rate < 0.25`) `Vis → Tab` imputation under unexpected tabular `NaN`s (8/8 causal ablation wins across `full` and `semi300`).
+  - **Dedicated Pure-Unsupervised Zero-Label Cross-Modal OOD (`enable_ood=True` / `fit_ood()` / `ood_score()`):** Trains an untouched `V-JEPA 2.1 + SALT` snapshot (preventing supervised OOD collapse) reaching **`0.8596` AUROC** on wrong-patient chest X-rays (`CheXpert RAD-DINO ML`) and **`0.9437` AUROC** on mismatched car photos (`DVM-Car DINOv3 ML`) with **0 labels**.
+  - **Reliability-Gated Selective Zero-Label Visual TTA (`adapt()` / `reset_adaptation()`):** Inspired by `CARAT` (`arXiv:2610.07499`), `SuMi` (`ICLR 2025`), and `JEPA-TTT`, adapts ONLY a compact ~8k-parameter visual calibrator (`tta_gamma`, `tta_beta`, `tta_res_*`, `out_norm`) using Huber source alignment + reliability-gated `Vis → Tab` (`0.08 * rho_tab^3 * shift_gate`) + spatial patch consistency (`DVM-Car` overcast shift `0.2214 → 0.2154`, `−11.9%` vs `XGB+Vis`; `PetFinder DINOv3` camera shift `1.4742 → 1.4529`, `−5.8%` vs `XGB+Vis`). Emits a `UserWarning` if called with `vision_backbone="siglip2"` (documented blur-shift boundary condition).
+  - **Calibrated Uncertainty, Split Conformal, Health & Serialization:** Full support for `predict_uncertainty()`, `predict_set()`, `predict_interval()`, `encode()`, `representation_health()` (per-modality `tabular`/`fusion`/`visual` amplitude-gated RankMe), `explain_config()`, `sklearn.base.clone()`, and single-file `.tjepa` serialization (`format_version=5`, excluding frozen ViT weights so checkpoints stay compact ~2–4 MB).
+  - Added 9 comprehensive CPU-only multimodal unit tests (`tests/test_multimodal_v05.py`, 65 tests total) and `examples/multimodal_vision_demo.py`.
+
+### Unchanged
+- All tabular-only estimators (`TabJEPAClassifier`, `TabJEPARegressor`), defaults, core dependencies, and `v0.1`–`v0.4` `.tjepa` checkpoint loading remain 100% backwards-compatible.
+
 ## [0.4.0] - 2027-01-01
 
 ### Added

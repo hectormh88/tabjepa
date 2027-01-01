@@ -38,7 +38,7 @@ class ResolvedConfig:
     dropout: float = 0.005
     n_reg_tokens: int = 1
 
-    # v0.2 Nonlinear numerical embeddings (`linear`, `ple`, `plr`)
+    # Nonlinear numerical embeddings (`linear`, `ple`, `plr`)
     num_embedding: str = "linear"
     ple_n_bins: int = 32
     plr_n_frequencies: int = 16
@@ -50,7 +50,7 @@ class ResolvedConfig:
     pred_ff_dim: int = 256
     pred_dropout: float = 0.005
 
-    # Masking schedule & non-BN regularization hygiene (v0.4)
+    # Masking schedule & non-BN regularization hygiene
     mask_min_ctx_share: float = 0.15
     mask_max_ctx_share: float = 0.40
     mask_min_trgt_share: float = 0.15
@@ -94,7 +94,7 @@ class ResolvedConfig:
     cib_target_rate: float = 0.75
     anchor_weight: float = 0.25
 
-    # Downstream readout (v0.2 TabM + HL-Gauss + legacy MLP + Hybrid XGB)
+    # Downstream readout (TabM + HL-Gauss + MLP + Hybrid XGB)
     readout: str = "auto"
     tabm_k: int = 16
     tabm_layers: int = 3
@@ -132,7 +132,7 @@ class ResolvedConfig:
     masked_gentle_head_lr: float = 8e-3
     masked_ema_decay: float = 0.998
 
-    # Joint semi-supervised JEPA co-training (v0.4, `readout="joint_jepa" | "joint_jepa_skip" | "joint_jepa_auto"`)
+    # Joint semi-supervised JEPA co-training (`readout="joint_jepa" | "joint_jepa_skip" | "joint_jepa_auto"`)
     jepa_cotrain_weight: float = 0.15
     jepa_cotrain_reg_weight: float = 0.10
     jepa_cotrain_enc_lr: float = 1.5e-4

@@ -691,7 +691,7 @@ def fit_joint_jepa_tabm(
     sample_weight_tr: np.ndarray | None = None,
     sample_weight_va: np.ndarray | None = None,
 ) -> tuple[TabMReadoutBundle, float, TabularJEPAPredictor]:
-    """True Joint Semi-Supervised JEPA + TabM Co-Training (`v0.4.0`).
+    """True Joint Semi-Supervised JEPA + TabM Co-Training.
 
     Keeps the real `TabularJEPAPredictor` Transformer, EMA target encoder (`ema.net.encoder`),
     and `SIGReg`/`SADL` (inside `no_dropout`) live during supervised training:
@@ -1008,7 +1008,7 @@ def predict_tabm_bundle(
 
 
 # =============================================================================
-# Classic v0.1 Readouts (Frozen MLP, LP-FT, LP-FT+RawSkip, Hybrid JEPA-Boost)
+# Classic Readouts (Frozen MLP, LP-FT, LP-FT+RawSkip, Hybrid JEPA-Boost)
 # =============================================================================
 
 

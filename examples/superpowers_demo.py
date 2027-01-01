@@ -1,4 +1,4 @@
-"""Showcase of TabJEPA v0.4's 6 native self-supervised superpowers beyond XGBoost."""
+"""Showcase of TabJEPA's 6 native tabular self-supervised superpowers beyond XGBoost."""
 
 from __future__ import annotations
 
