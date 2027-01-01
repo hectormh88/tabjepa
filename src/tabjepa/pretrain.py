@@ -25,9 +25,10 @@ from tabjepa.objectives import (
     CAREHead,
     ContextInfoBottleneckGate,
     FixedTargetAnchorHead,
+    compute_correlation_blocks,
     sample_feature_masks_gpu,
 )
-from tabjepa.sadl import SADLRegularizer, SIGRegRegularizer
+from tabjepa.sadl import SADLRegularizer, SIGRegRegularizer, no_dropout
 
 
 def set_all_seeds(seed: int) -> None:
@@ -216,6 +217,17 @@ def pretrain_tabjepa(
     feat_diff_ema = torch.ones(D, device=device, dtype=torch.float32)
     feat_diff_init = torch.zeros(D, device=device, dtype=torch.bool)
 
+    block_ids_t: torch.Tensor | None = None
+    if cfg.mask_strategy == "corr_block":
+        blk_np = compute_correlation_blocks(
+            X_arr,
+            num_indices=num_indices,
+            cardinalities=cardinalities,
+            target_block_size=cfg.corr_block_size,
+            seed=seed,
+        )
+        block_ids_t = torch.from_numpy(blk_np).long().to(device)
+
     amp_enabled = cfg.use_amp_bf16 and device.type == "cuda"
     history: list[dict[str, float]] = []
 
@@ -270,6 +282,8 @@ def pretrain_tabjepa(
                 rng=mask_rng,
                 n_reg_tokens=cfg.n_reg_tokens,
                 diff_weights=diff_w,
+                block_ids=block_ids_t,
+                block_prob=cfg.corr_block_prob,
             )
 
             optimizer.zero_grad(set_to_none=True)
@@ -384,7 +398,11 @@ def pretrain_tabjepa(
                 if sadl_reg is not None or sigreg_reg is not None:
                     sb = cfg.sadl_full_batch_size
                     fb = batch[:sb] if (sb > 0 and sb < len(batch)) else batch
-                    z_full, h_full = ctx_enc(fb, masks=None, return_h=True)
+                    if cfg.use_no_dropout_reg:
+                        with no_dropout(ctx_enc):
+                            z_full, h_full = ctx_enc(fb, masks=None, return_h=True)
+                    else:
+                        z_full, h_full = ctx_enc(fb, masks=None, return_h=True)
 
             total_loss = jepa_loss
             if care_head is not None:

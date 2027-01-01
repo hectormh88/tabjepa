@@ -50,12 +50,16 @@ class ResolvedConfig:
     pred_ff_dim: int = 256
     pred_dropout: float = 0.005
 
-    # Masking schedule
+    # Masking schedule & non-BN regularization hygiene (v0.4)
     mask_min_ctx_share: float = 0.15
     mask_max_ctx_share: float = 0.40
     mask_min_trgt_share: float = 0.15
     mask_max_trgt_share: float = 0.40
     mask_num_preds: int = 4
+    mask_strategy: str = "uniform"  # "uniform" or "corr_block" (opt-in for wide collinear tables)
+    corr_block_size: int = 3
+    corr_block_prob: float = 0.75
+    use_no_dropout_reg: bool = True  # disable dropout during unmasked SADL/SIGReg pass (SADL#16)
 
     # Pretraining optimization
     pretrain_epochs: int = 30
@@ -128,6 +132,14 @@ class ResolvedConfig:
     masked_gentle_head_lr: float = 8e-3
     masked_ema_decay: float = 0.998
 
+    # Joint semi-supervised JEPA co-training (v0.4, `readout="joint_jepa" | "joint_jepa_skip" | "joint_jepa_auto"`)
+    jepa_cotrain_weight: float = 0.15
+    jepa_cotrain_reg_weight: float = 0.10
+    jepa_cotrain_enc_lr: float = 1.5e-4
+    jepa_cotrain_pred_lr: float = 3e-4
+    jepa_cotrain_head_lr: float = 3e-3
+    jepa_cotrain_num_preds: int = 2
+
     # Superpowers
     missing_strategy: str = "auto"  # "auto", "latent", "median"
     ood_n_splits: int = 10
@@ -178,10 +190,13 @@ def resolve_config(
     encoder_size: str = "auto",
     num_embedding: str = "auto",
     anti_collapse: str = "auto",
+    mask_strategy: str = "uniform",
+    use_no_dropout_reg: bool = True,
     target_loss: str = "ln_l1",
     visible_weight: str | float = "auto",
     feature_suppression: str = "auto",
     readout: str = "auto",
+    jepa_cotrain_weight: float = 0.15,
     regression_loss: str = "auto",
     tabm_k: str | int = "auto",
     calibrate: bool = True,
@@ -325,6 +340,17 @@ def resolve_config(
     cfg.sadl_supply_weight = float(sadl_supply_weight)
     cfg.sadl_full_batch_size = min(256, cfg.batch_size)
     cfg.sigreg_weight = float(sigreg_weight)
+    if mask_strategy not in ("uniform", "corr_block"):
+        raise ValueError(
+            f"mask_strategy must be 'uniform' or 'corr_block', got {mask_strategy!r}"
+        )
+    cfg.mask_strategy = mask_strategy
+    if mask_strategy == "corr_block":
+        notes.append(
+            f"mask_strategy='corr_block' (unsupervised correlation-block masking, size~{cfg.corr_block_size}) enabled."
+        )
+    cfg.use_no_dropout_reg = bool(use_no_dropout_reg)
+    cfg.jepa_cotrain_weight = float(jepa_cotrain_weight)
     if target_loss not in ("ln_l1", "mse", "variational"):
         raise ValueError(
             f"target_loss must be 'ln_l1', 'mse', or 'variational', got {target_loss!r}"

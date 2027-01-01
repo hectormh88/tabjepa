@@ -5,16 +5,44 @@ All notable changes to `tabjepa` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.0] - 2027-01-01
+
+### Added
+- **Unsupervised JEPA Test-Time Adaptation (`model.adapt()` & `model.reset_adaptation()`):**
+  - Adapts early encoder layers (`scope="early"` tokenizer + `LayerNorm`s; also supports `"ln"` and `"all"`) to calibration/scale/sensor covariate shift using **zero shifted labels**, combining frozen-predictor JEPA cross-column consistency, source-manifold latent moment alignment (`tta_tok_mu_`, `tta_tok_std_`), `SIGReg` anti-collapse inside `no_dropout`, and an $L_2$ weight anchor to pre-adaptation weights.
+  - Supports non-destructive copying (`inplace=False`) and exact rollback (`reset_adaptation()`).
+  - Verified across 16 calibration-drift runs / 8 real datasets (including unseen `taiwanese-bankruptcy` and `heloc`): beats unadapted XGBoost on **15/16 runs (8/8 datasets by mean, `-1.4%` to `-53.3%`)** and unadapted TabJEPA on **14/16 runs**, with the frozen JEPA predictor adding further gain over moment alignment alone on **5/8 datasets** (`helena -5.8%`, `higgs -1.3%`, `jannis -1.2%`). Explicitly documented as opt-in for measurement/calibration drift (not subpopulation/geographic extrapolation).
+- **True Joint Semi-Supervised Co-Training (`readout="joint_jepa" | "joint_jepa_skip" | "joint_jepa_auto"`):**
+  - Keeps the real `TabularJEPAPredictor` Transformer, EMA target encoder, and `SIGReg`/`SADL` live during supervised TabM training, continuously sampling `X_unlabeled` batches (via both `.fit(..., X_unlabeled=...)` and `.fit_head(..., X_unlabeled=...)`) and synchronizing encoder + predictor for OOD and TTA.
+  - Configurable via `jepa_cotrain_weight` (default `0.15`).
+  - Verified in the 500-label semi-supervised regime across 14 runs / 8 datasets: beats XGBoost on **9/14 clean / 13/14 missing**, strict `pretrain_epochs=0` (`no_jepa`) on **11/14 clean / 9/14 missing**, and `v0.3` (`masked_auto`) on **8/14 clean / 9/14 missing**.
+- **Non-BN Regularization Hardening (`use_no_dropout_reg=True` default) & Amplitude-Gated Health Diagnostics (`model.representation_health()`):**
+  - `no_dropout(module)` disables `nn.Dropout*` and `nn.MultiheadAttention.dropout` strictly during the unmasked `SADL`/`SIGReg` pass (inspired by `zju3dv/SADL#16` / `thahoa04/streamsadl`), closing the non-BN `.train()` vs. `.eval()` capacity gap with 0% overhead (`10/16` clean wins, `11/16` missing wins, `12/16` OOD ColSwap wins/ties across 8 datasets).
+  - `SADLRegularizer._canonical_transmission` detaches `scale_h` / `scale_z` and scale-normalizes covariances before Cholesky factorization.
+  - `model.representation_health(X)` exposes `dead_dims_pct`, `mean_dim_std`, `rankme`, and amplitude-gated `gated_rankme`.
+- **Correlation-Block Feature Masking (`mask_strategy="corr_block"`, opt-in):**
+  - Unsupervised hierarchical clustering ($1 - |R|$) masks collinear feature twins together during JEPA pretraining (`compute_correlation_blocks`), improving mean clean loss on 3/4 wide tables ($D \ge 50$) while remaining opt-in due to a zero-label OOD ColSwap trade-off.
+- **High-Cardinality Categorical Out-of-Fold Target Encoding (`> 128` categories):**
+  - `TabularPreprocessor` appends pure-NumPy, leak-free 5-fold out-of-fold empirical-Bayes target encoding (with dedicated missing and unseen-category prior buckets) alongside category frequency for categorical columns with more than `max_ohe_cardinality` (128) levels — serialized natively inside `.tjepa` checkpoints.
+- **Serialization & Verification:**
+  - `.tjepa` checkpoints persist `joint_jepa`/`joint_jepa_skip` readouts, TTA source moments (`tta_tok_mu`/`tta_tok_std`), `v0.4` config fields, and high-cardinality target-encoding lookup tables while remaining 100% backwards-compatible with `v0.1`–`v0.3` checkpoints.
+  - Added 9 dedicated unit tests (`tests/test_jepa_v04.py`, 56 tests total) and updated `examples/superpowers_demo.py`.
+
+### Changed
+- `use_no_dropout_reg` defaults to `True` in `BaseTabJEPA` and `ResolvedConfig` (`0%` overhead, consistent OOD & accuracy gains).
+- `BaseTabJEPA.fit_head()` now accepts optional `X_unlabeled` for multi-task semi-supervised reuse with `joint_jepa*`.
+
+### Removed
+- Removed internal development scratch directory `experiments/` from `main` to keep the library repository focused on production code, tests, examples, and benchmarks (historical research scripts/logs remain accessible in git history at tag `v0.3.0`; all verified `v0.3` and `v0.4` tables and limits remain documented in `README.md`).
 
 ### Fixed
-- **Documentation:** `masked_blend` beats a tuned XGBoost with 40% missing cells on 6/8 datasets, not 8/8 (it ties on Adult and California). The earlier rival was trained on a single masked copy of the data; the new one sees ten copies with different missing cells. `masked_auto` alone goes from 7/8 to 5/8. No code changes.
+- **Documentation (carried from post-0.3.0 audit):** `masked_blend` beats a tuned XGBoost with 40% missing cells on 6/8 datasets, not 8/8 (it ties on Adult and California against an XGBoost trained on ten masked copies). `masked_auto` alone goes from 7/8 to 5/8.
 
 ## [0.3.0] - 2026-12-22
 
 ### Added
 - **Missing-aware readouts (opt-in):** end-to-end training that hides random columns behind a learned per-column mask token, with an exponential moving average of the weights and early stopping on clean + masked validation loss.
-  - `readout="masked_blend"` *(recommended, needs `tabjepa[xgb]`)*: `masked_auto` averaged with an XGBoost trained on the data plus a copy with 40% missing cells; one weight chosen on validation. Against a tuned XGBoost on 8 datasets × 5 random partitions it wins on 7/8 with complete data (ties on Adult) and on 8/8 with 40% missing cells, where the rival is also trained with missing cells (6/8 against a stronger rival: see the correction under *Unreleased*).
+  - `readout="masked_blend"` *(recommended, needs `tabjepa[xgb]`)*: `masked_auto` averaged with an XGBoost trained on the data plus a copy with 40% missing cells; one weight chosen on validation. Against a tuned XGBoost on 8 datasets × 5 random partitions it wins on 7/8 with complete data (ties on Adult) and on 8/8 with 40% missing cells, where the rival is also trained with missing cells (6/8 against a stronger rival: see the correction under *0.4.0*).
   - `readout="masked_auto"`: trains `masked_tabm` and `masked_tabm_gentle` (stays close to the pretrained encoder; suits wide numeric tables) and keeps the better one on validation.
   - `masked_tabm` also works with `pretrain_epochs=0`.
 - `experiments/`: scripts, results and report (in Spanish) behind these numbers. Not included in the PyPI package.

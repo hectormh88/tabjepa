@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tabjepa"
-version = "0.3.0"
-description = "Self-supervised Tabular Joint-Embedding Predictive Architecture (T-JEPA + SADL) with XGBoost-style API, native missing-value latent imputation, zero-label OOD detection, and self-sparsifying retrieval codes."
+version = "0.4.0"
+description = "Self-supervised Tabular Joint-Embedding Predictive Architecture (TabJEPA) with XGBoost-style API, joint semi-supervised co-training, unsupervised test-time adaptation, zero-label OOD detection, conformal uncertainty, and self-sparsifying retrieval codes."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 authors = [{ name = "Héctor Martínez" }]
@@ -17,6 +17,8 @@ keywords = [
     "self-supervised-learning",
     "sadl",
     "ood-detection",
+    "test-time-adaptation",
+    "conformal-prediction",
     "scikit-learn",
     "xgboost-alternative",
 ]
@@ -62,9 +64,6 @@ Issues = "https://github.com/hectormh88/tabjepa/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tabjepa"]
-
-[tool.hatch.build.targets.sdist]
-exclude = ["/experiments"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

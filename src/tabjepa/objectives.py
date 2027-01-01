@@ -13,9 +13,69 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from scipy.cluster.hierarchy import fcluster, linkage
+from scipy.spatial.distance import squareform
+
+
+def compute_correlation_blocks(
+    X_model: np.ndarray,
+    num_indices: list[int],
+    cardinalities: list[tuple[int, int]],
+    target_block_size: int = 3,
+    max_rows: int = 20_000,
+    seed: int = 0,
+) -> np.ndarray:
+    """Partition the `D` feature tokens into correlated clusters (100% unsupervised).
+
+    Returns an integer array `block_ids [D]` in feature-token order (`num_indices` followed
+    by `cat_indices`). Strongly correlated numerical columns are assigned the same block ID
+    so Correlation-Block Masking hides correlated twins together — forcing cross-cluster
+    semantic prediction instead of trivial linear copying (I-JEPA multi-block analog for tables).
+    """
+    n_num = len(num_indices)
+    n_cat = len(cardinalities)
+    D = n_num + n_cat
+    if D < 6 or n_num < 4:
+        return np.arange(D, dtype=np.int64)
+
+    n_rows = len(X_model)
+    if n_rows > max_rows:
+        rng = np.random.default_rng(seed)
+        sub = X_model[rng.choice(n_rows, size=max_rows, replace=False)]
+    else:
+        sub = X_model
+
+    x_num = np.asarray(sub[:, num_indices], dtype=np.float64)
+    mu = np.nanmean(x_num, axis=0, keepdims=True)
+    x_num = np.where(np.isfinite(x_num), x_num, np.nan_to_num(mu, nan=0.0))
+    centered = x_num - x_num.mean(axis=0, keepdims=True)
+    std = centered.std(axis=0, keepdims=True)
+    valid = (std > 1e-8).reshape(-1)
+    normed = np.zeros_like(centered)
+    if valid.any():
+        normed[:, valid] = centered[:, valid] / std[:, valid]
+    corr = np.abs((normed.T @ normed) / max(1.0, float(len(normed))))
+    corr = np.clip(np.nan_to_num(corr, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
+    np.fill_diagonal(corr, 1.0)
+
+    dist = np.clip(1.0 - corr, 0.0, 1.0)
+    dist = 0.5 * (dist + dist.T)
+    np.fill_diagonal(dist, 0.0)
+
+    n_num_clusters = max(3, min(n_num // 2, int(round(float(n_num) / max(2, target_block_size)))))
+    Z = linkage(squareform(dist, checks=False), method="average")
+    num_blocks = fcluster(Z, t=n_num_clusters, criterion="maxclust").astype(np.int64) - 1
+    _, num_blocks = np.unique(num_blocks, return_inverse=True)
+
+    if n_cat > 0:
+        g_num = int(num_blocks.max()) + 1 if len(num_blocks) > 0 else 0
+        cat_blocks = np.arange(g_num, g_num + n_cat, dtype=np.int64)
+        return np.concatenate([num_blocks, cat_blocks], axis=0)
+    return num_blocks.astype(np.int64)
 
 
 def sample_feature_masks_gpu(
@@ -30,6 +90,8 @@ def sample_feature_masks_gpu(
     rng: torch.Generator,
     n_reg_tokens: int = 1,
     diff_weights: torch.Tensor | None = None,
+    block_ids: torch.Tensor | None = None,
+    block_prob: float = 0.75,
 ) -> tuple[list[torch.Tensor], list[torch.Tensor]]:
     """Sample disjoint context and target token indices over ALL `D` features.
 
@@ -56,7 +118,28 @@ def sample_feature_masks_gpu(
         n_ctx = eff_min_ctx
         n_trgt = max(1, min(eff_min_trgt, n_features - n_ctx))
 
-    if diff_weights is None:
+    if diff_weights is None and block_ids is not None and block_prob > 0.0:
+        n_blocks = int(block_ids.max().item()) + 1
+        u_col = torch.rand(batch_size, n_features, device=device, generator=rng)
+        u_blk = torch.rand(batch_size, n_blocks, device=device, generator=rng)
+        blk_keys = u_blk[:, block_ids] + 1e-3 * u_col
+        is_blk = torch.rand(batch_size, 1, device=device, generator=rng) < float(block_prob)
+        keys = torch.where(is_blk, blk_keys, u_col)
+        order = torch.argsort(keys, dim=1)
+        ctx_feat = order[:, :n_ctx] + n_reg_tokens
+        rem_feat = order[:, n_ctx:]
+        rem_len = rem_feat.size(1)
+        offsets = torch.arange(n_trgt, device=device, dtype=torch.long).unsqueeze(0)
+        masks_pred = []
+        for _ in range(num_preds):
+            starts = torch.randint(0, rem_len, (batch_size, 1), device=device, generator=rng)
+            blk_sub = (starts + offsets) % rem_len
+            uni_sub = torch.argsort(
+                torch.rand(batch_size, rem_len, device=device, generator=rng), dim=1
+            )[:, :n_trgt]
+            sub = torch.where(is_blk, blk_sub, uni_sub)
+            masks_pred.append((torch.gather(rem_feat, 1, sub) + n_reg_tokens).contiguous())
+    elif diff_weights is None:
         order = torch.argsort(
             torch.rand(batch_size, n_features, device=device, generator=rng), dim=1
         )

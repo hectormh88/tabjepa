@@ -21,10 +21,15 @@ from tabjepa.architecture import (
     MissingAwareTabM,
     TabMHead,
     TabularJEPAEncoder,
+    TabularJEPAPredictor,
     TabularMLP,
+    VarTJEPAPredictor,
+    gather_tokens,
 )
 from tabjepa.config import ResolvedConfig
+from tabjepa.objectives import compute_correlation_blocks, sample_feature_masks_gpu
 from tabjepa.pretrain import extract_embeddings, set_all_seeds
+from tabjepa.sadl import SADLRegularizer, SIGRegRegularizer, no_dropout
 
 
 def _make_loss_and_targets(
@@ -661,6 +666,307 @@ def fit_masked_tabm(
         is_frozen=False, uses_ple_skip=True,  # the model ignores the PLE view when `use_skip=False`
     )
     return bundle, float(best)
+
+
+def fit_joint_jepa_tabm(
+    ctx_enc_init: TabularJEPAEncoder,
+    tgt_enc_init: TabularJEPAEncoder,
+    predictor_init: TabularJEPAPredictor,
+    train: tuple[np.ndarray, np.ndarray, np.ndarray],
+    y_tr: np.ndarray,
+    val: tuple[np.ndarray, np.ndarray, np.ndarray],
+    y_va: np.ndarray,
+    task_type: str,
+    n_classes: int,
+    cfg: ResolvedConfig,
+    seed: int,
+    device: torch.device,
+    skip_slices: list[tuple[int, int]],
+    raw_to_tok: dict[int, int],
+    *,
+    num_indices: list[int],
+    cardinalities: list[tuple[int, int]],
+    use_skip: bool = False,
+    X_unlabeled_model: np.ndarray | None = None,
+    sample_weight_tr: np.ndarray | None = None,
+    sample_weight_va: np.ndarray | None = None,
+) -> tuple[TabMReadoutBundle, float, TabularJEPAPredictor]:
+    """True Joint Semi-Supervised JEPA + TabM Co-Training (`v0.4.0`).
+
+    Keeps the real `TabularJEPAPredictor` Transformer, EMA target encoder (`ema.net.encoder`),
+    and `SIGReg`/`SADL` (inside `no_dropout`) live during supervised training:
+      - Supervised branch trains `MissingAwareTabM` on labeled rows (with random column masking),
+        anchoring y-predictive directions so JEPA cannot discard them (`arXiv:2612.26987`).
+      - Asymmetric JEPA branch runs visible-only context encoding + Transformer predictor
+        on labeled + optional `X_unlabeled_model` rows, preventing fine-tuning forgetting and
+        keeping the predictor synchronized with the task-adapted encoder for OOD & TTA.
+    """
+    set_all_seeds(seed)
+    hl_gauss: HLGaussCodec | None = None
+    if task_type == "regression" and cfg.regression_loss == "hl_gauss":
+        hl_gauss = HLGaussCodec(
+            float(np.min(y_tr)),
+            float(np.max(y_tr)),
+            n_bins=cfg.hl_gauss_bins,
+            sigma_ratio=cfg.hl_gauss_sigma_ratio,
+        ).to(device)
+    out_dim = (
+        hl_gauss.n_bins
+        if hl_gauss is not None
+        else (int(n_classes) if task_type == "multiclass" else 1)
+    )
+
+    model = MissingAwareTabM(
+        copy.deepcopy(ctx_enc_init),
+        out_dim,
+        skip_slices,
+        raw_to_tok,
+        k=cfg.tabm_k,
+        hidden_dim=cfg.mlp_hidden,
+        n_hidden=cfg.tabm_layers,
+        dropout=cfg.mlp_dropout,
+        use_skip=use_skip,
+    ).to(device)
+    for p in model.parameters():
+        p.requires_grad_(True)
+
+    ema = copy.deepcopy(model).eval()
+    ema.net.encoder.load_state_dict(tgt_enc_init.state_dict())
+    for p in ema.parameters():
+        p.requires_grad_(False)
+
+    predictor = copy.deepcopy(predictor_init).to(device)
+    for p in predictor.parameters():
+        p.requires_grad_(True)
+
+    sadl_reg: SADLRegularizer | None = None
+    sigreg_reg: SIGRegRegularizer | None = None
+    if cfg.jepa_cotrain_reg_weight > 0.0:
+        if cfg.anti_collapse in ("sadl", "visreg"):
+            sadl_reg = SADLRegularizer(
+                demand_weight=cfg.sadl_demand_weight,
+                supply_weight=cfg.sadl_supply_weight if cfg.anti_collapse != "visreg" else 0.0,
+                num_proj=cfg.sadl_num_proj,
+                visreg_eps=cfg.sadl_visreg_eps,
+            ).to(device)
+        elif cfg.anti_collapse in ("sigreg", "sadl_sigreg"):
+            sigreg_reg = SIGRegRegularizer(
+                num_proj=cfg.sigreg_num_proj,
+                weight=cfg.sigreg_weight,
+            ).to(device)
+
+    y_dtype = torch.int64 if task_type == "multiclass" else torch.float32
+    w_tr, w_va = _prep_weights(sample_weight_tr, sample_weight_va, len(y_tr), len(y_va))
+    tr = [torch.from_numpy(np.ascontiguousarray(a)) for a in train] + [
+        torch.from_numpy(np.asarray(y_tr)).to(y_dtype)
+    ]
+    if w_tr is not None:
+        tr.append(w_tr)
+    if sum(t.numel() * t.element_size() for t in tr) <= 4 * cfg.vram_stream_threshold_mb * 1024**2:
+        tr = [t.to(device) for t in tr]
+    store = tr[0].device
+
+    if X_unlabeled_model is not None and len(X_unlabeled_model) > 0:
+        x_pool_np = np.ascontiguousarray(
+            np.concatenate([train[0], X_unlabeled_model], axis=0), dtype=np.float32
+        )
+    else:
+        x_pool_np = np.ascontiguousarray(train[0], dtype=np.float32)
+    pool_on_gpu = x_pool_np.nbytes <= int(2 * cfg.vram_stream_threshold_mb * 1024**2)
+    x_pool = (
+        torch.from_numpy(x_pool_np).to(device)
+        if pool_on_gpu
+        else torch.from_numpy(x_pool_np).pin_memory()
+    )
+    pool_n = len(x_pool)
+
+    D = len(num_indices) + len(cardinalities)
+    block_ids_t: torch.Tensor | None = None
+    if cfg.mask_strategy == "corr_block":
+        blk_np = compute_correlation_blocks(
+            x_pool_np,
+            num_indices=num_indices,
+            cardinalities=cardinalities,
+            target_block_size=cfg.corr_block_size,
+            seed=seed,
+        )
+        block_ids_t = torch.from_numpy(blk_np).long().to(device)
+
+    min_ctx = max(1, round(D * cfg.mask_min_ctx_share))
+    max_ctx = max(min_ctx, round(D * cfg.mask_max_ctx_share))
+    min_trgt = max(1, round(D * cfg.mask_min_trgt_share))
+    max_trgt = max(min_trgt, round(D * cfg.mask_max_trgt_share))
+
+    va_mask = val[2] | (
+        np.random.default_rng(seed + 8).random(val[2].shape) < cfg.masked_val_rate
+    )
+    va = [torch.from_numpy(np.ascontiguousarray(a)) for a in (val[0], val[1], val[2], va_mask)]
+    y_va_t = torch.from_numpy(np.asarray(y_va)).to(y_dtype)
+
+    @torch.inference_mode()
+    def _val_loss(mask: torch.Tensor) -> float:
+        tot, wsum = 0.0, 0.0
+        for st in range(0, len(y_va_t), 1024):
+            sl = slice(st, st + 1024)
+            agg, _, _ = _tabm_aggregate_outputs(
+                ema(va[0][sl].to(device), va[1][sl].to(device), mask[sl].to(device)),
+                task_type,
+                hl_gauss=hl_gauss,
+            )
+            ps = _tabm_eval_sample_loss(agg, y_va_t[sl].to(device), task_type)
+            w = w_va[sl].to(device) if w_va is not None else torch.ones_like(ps)
+            tot, wsum = tot + float((ps * w).sum()), wsum + float(w.sum())
+        return tot / max(1e-8, wsum)
+
+    n, n_cols = len(y_tr), len(skip_slices)
+    bs = min(256 if (n < 50_000 or not use_skip) else 512, max(16, n // 16))
+    jepa_bs = min(128, max(16, pool_n // 2))
+    ipe = max(1, n // bs)
+    epochs = max(cfg.masked_epochs, math.ceil(cfg.masked_min_steps / ipe))
+    patience = math.ceil(cfg.masked_patience * epochs / max(1, cfg.masked_epochs))
+
+    enc_params = list(model.net.encoder.parameters())
+    enc_ids = {id(p) for p in enc_params}
+    head_params = [p for p in model.parameters() if id(p) not in enc_ids]
+    pred_params = list(predictor.parameters())
+
+    enc_lr = cfg.jepa_cotrain_enc_lr if not use_skip else cfg.masked_enc_lr
+    head_lr = cfg.jepa_cotrain_head_lr if not use_skip else cfg.masked_head_lr
+    opt = torch.optim.AdamW(
+        [
+            {"params": enc_params, "lr": enc_lr, "weight_decay": cfg.mlp_weight_decay},
+            {"params": head_params, "lr": head_lr, "weight_decay": cfg.tabm_weight_decay},
+            {"params": pred_params, "lr": cfg.jepa_cotrain_pred_lr, "weight_decay": 0.0},
+        ]
+    )
+    total = max(1, epochs * ipe)
+    warm = max(1, min(2 * ipe, total // 5))
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt,
+        lambda s: (s + 1) / warm
+        if s < warm
+        else 0.5 * (1.0 + math.cos(math.pi * min(1.0, (s - warm) / max(1, total - warm)))),
+    )
+
+    g_idx = torch.Generator(device=store).manual_seed(seed)
+    g = torch.Generator(device=device).manual_seed(seed + 1)
+    g_pool = torch.Generator(device=x_pool.device).manual_seed(seed + 77)
+    g_mask = torch.Generator(device=device).manual_seed(seed + 10_000)
+
+    amp_enabled = cfg.use_amp_bf16 and device.type == "cuda"
+    best = float("inf")
+    best_state = copy.deepcopy(ema.state_dict())
+    best_pred_state = copy.deepcopy(predictor.state_dict())
+    bad, step = 0, 0
+    all_params = list(model.parameters()) + pred_params
+
+    for _ in range(epochs):
+        model.train()
+        predictor.train()
+        perm = torch.randperm(n, device=store, generator=g_idx)
+        for b in range(ipe):
+            idx = perm[b * bs : (b + 1) * bs]
+            xb, xs, miss, yb, *wb = (t[idx].to(device, non_blocking=True) for t in tr)
+            rate = cfg.masked_max_rate * torch.rand(len(idx), 1, device=device, generator=g)
+            hit = torch.rand(len(idx), 1, device=device, generator=g) < cfg.masked_prob
+            u = torch.rand(len(idx), n_cols, device=device, generator=g)
+            miss_aug = miss | (hit & (u < rate))
+
+            out = model(xb, xs, miss_aug)
+            ps = _tabm_member_loss(out, yb, task_type, hl_gauss=hl_gauss)
+            sup_loss = _weighted_reduce(ps, wb[0] if wb else None)
+
+            jepa_total = torch.zeros((), device=device, dtype=torch.float32)
+            if cfg.jepa_cotrain_weight > 0.0 and D >= 2:
+                p_idx = torch.randint(0, pool_n, (jepa_bs,), device=x_pool.device, generator=g_pool)
+                xj = x_pool[p_idx].to(device, non_blocking=True)
+                masks_enc, masks_pred = sample_feature_masks_gpu(
+                    batch_size=len(xj),
+                    n_features=D,
+                    min_ctx=min_ctx,
+                    max_ctx=max_ctx,
+                    min_trgt=min_trgt,
+                    max_trgt=max_trgt,
+                    num_preds=cfg.jepa_cotrain_num_preds,
+                    device=device,
+                    rng=g_mask,
+                    n_reg_tokens=cfg.n_reg_tokens,
+                    block_ids=block_ids_t,
+                    block_prob=cfg.corr_block_prob,
+                )
+                with torch.autocast(
+                    device_type=device.type, dtype=torch.bfloat16, enabled=amp_enabled
+                ):
+                    with torch.no_grad():
+                        h_tgt_full = ema.net.encoder(xj)
+                    z_ctx = model.net.encoder(xj, masks=masks_enc)
+                    h_tgt_norm = F.layer_norm(h_tgt_full.float(), (cfg.d_model,))
+                    h_tgt_hid = gather_tokens(h_tgt_norm, masks_pred)
+                    if isinstance(predictor, VarTJEPAPredictor):
+                        mu_hid, logvar_hid, _ = predictor.forward_variational(
+                            z_ctx, masks_enc, masks_pred
+                        )
+                        sq_err = (mu_hid.float() - h_tgt_hid).square()
+                        var_p = logvar_hid.float().exp()
+                        nll = 0.5 * (sq_err / var_p + logvar_hid.float())
+                        pred_loss = (
+                            (nll * var_p.detach().pow(0.5)).mean()
+                            + 0.01 * logvar_hid.float().square().mean()
+                        )
+                    else:
+                        z_pred_hid = predictor(z_ctx, masks_enc, masks_pred)
+                        pred_loss = (z_pred_hid.float() - h_tgt_hid).abs().mean()
+
+                reg_loss = torch.zeros((), device=device, dtype=torch.float32)
+                if sadl_reg is not None or sigreg_reg is not None:
+                    xj_reg = xj[: min(64, len(xj))]
+                    with no_dropout(model.net.encoder):
+                        z_f, h_f = model.net.encoder(xj_reg, masks=None, return_h=True)
+                    if sadl_reg is not None:
+                        reg_loss = reg_loss + sadl_reg(
+                            h_f, z_f, demand_only=(cfg.anti_collapse == "visreg")
+                        )["loss"]
+                    if sigreg_reg is not None:
+                        reg_loss = reg_loss + sigreg_reg(z_f)
+
+                jepa_total = pred_loss + cfg.jepa_cotrain_reg_weight * reg_loss
+
+            total_loss = sup_loss + cfg.jepa_cotrain_weight * jepa_total
+            opt.zero_grad(set_to_none=True)
+            total_loss.backward()
+            torch.nn.utils.clip_grad_norm_(all_params, 1.0)
+            opt.step()
+            sched.step()
+            step += 1
+
+            decay = min(cfg.masked_ema_decay, (1.0 + step) / (10.0 + step))
+            with torch.no_grad():
+                torch._foreach_lerp_(
+                    list(ema.parameters()), list(model.parameters()), 1.0 - decay
+                )
+
+        mixed = 0.5 * (_val_loss(va[2]) + _val_loss(va[3]))
+        if mixed < best - 1e-6:
+            best = mixed
+            best_state = copy.deepcopy(ema.state_dict())
+            best_pred_state = copy.deepcopy(predictor.state_dict())
+            bad = 0
+        else:
+            bad += 1
+            if bad >= patience:
+                break
+
+    ema.load_state_dict(best_state)
+    predictor.load_state_dict(best_pred_state)
+    bundle = TabMReadoutBundle(
+        model=ema.eval(),
+        hl_gauss=hl_gauss,
+        task_type=task_type,
+        n_classes=int(n_classes),
+        is_frozen=False,
+        uses_ple_skip=True,  # model ignores PLE view when use_skip=False
+    )
+    return bundle, float(best), predictor.eval()
 
 
 @torch.inference_mode()

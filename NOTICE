@@ -1,5 +1,5 @@
 tabjepa
-Copyright 2026 Héctor Martínez
+Copyright 2026-2027 Héctor Martínez
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
@@ -75,6 +75,16 @@ upon the following open-source projects, benchmarks, and scientific papers:
 16. Var-T-JEPA (Variational Joint-Embedding Predictive Architecture)
     Gögl et al., "Var-JEPA: A Variational Formulation of the Joint-Embedding
     Predictive Architecture" (ICML 2026, arXiv:2603.20111)
+
+17. StreamSADL & zju3dv/SADL#16 Non-BN Diagnostics
+    no_dropout regularizer pass, detached ridge scale normalization, and
+    amplitude-gated RankMe collapse guard.
+    Repository: https://github.com/thahoa04/streamsadl (MIT License)
+    Issue discussion: https://github.com/zju3dv/SADL/issues/16
+
+18. I-JEPA (Multi-Block Semantic Masking)
+    Assran et al., "Self-Supervised Learning from Images with a Joint-Embedding
+    Predictive Architecture" (CVPR 2023, arXiv:2301.08243)
 
 Development Transparency:
 Parts of the engineering, benchmarking, and test suite for tabjepa were

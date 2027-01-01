@@ -18,7 +18,29 @@ from typing import Any
 
 import numpy as np
 from scipy.stats import norm
+from sklearn.model_selection import KFold
 from sklearn.preprocessing import LabelEncoder
+
+
+def _scale_target_enc(vals: np.ndarray, is_prob: bool) -> np.ndarray:
+    if not is_prob:
+        return vals
+    p = np.clip(vals, 1e-4, 1.0 - 1e-4)
+    return np.log(p / (1.0 - p))
+
+
+def _fit_empirical_bayes_table(
+    keys: np.ndarray, y_mat: np.ndarray, n_buckets: int, smooth: float = 10.0
+) -> np.ndarray:
+    """Compute smoothed empirical-Bayes target means `[n_buckets, out_w]` (last bucket = prior)."""
+    prior = y_mat.mean(axis=0)
+    cnt = np.bincount(keys, minlength=n_buckets).astype(np.float64)[:, None]
+    sums = np.zeros((n_buckets, y_mat.shape[1]), dtype=np.float64)
+    np.add.at(sums, keys, y_mat)
+    table = (sums + smooth * prior[None, :]) / (cnt + smooth)
+    # Last bucket (`n_buckets - 1`) is reserved for unseen categories at inference -> exact prior
+    table[-1] = prior
+    return table
 
 
 def _is_dataframe(X: Any) -> bool:
@@ -189,6 +211,9 @@ class TabularPreprocessor:
         self.cat_vocab_: dict[int, dict[Any, int]] = {}
         self.cat_mode_id_: dict[int, int] = {}
         self.cat_freq_: dict[int, list[float]] = {}
+        # v0.4: Pure-NumPy out-of-fold empirical-Bayes target encoding for high-cardinality (>128) cols
+        self.te_table_: dict[int, np.ndarray] = {}
+        self._te_oof_: dict[int, np.ndarray] = {}
         self.ohe_slices_: list[tuple[int, int]] = []
         self.raw_dim_: int = 0
 
@@ -283,8 +308,11 @@ class TabularPreprocessor:
         self.cat_vocab_.clear()
         self.cat_mode_id_.clear()
         self.cat_freq_.clear()
+        self.te_table_.clear()
+        self._te_oof_.clear()
 
         scaled_num_cols: list[np.ndarray] = []
+        cat_train_keys: dict[int, np.ndarray] = {}
 
         for idx, col in enumerate(cols):
             is_cat = (idx in explicit_cat) or (self.cat_features_arg is None and cat_hints[idx])
@@ -307,7 +335,15 @@ class TabularPreprocessor:
                 self.cat_vocab_[idx] = vocab
                 self.cat_mode_id_[idx] = mode_id
                 self.cat_freq_[idx] = freqs
-                self.cardinalities_.append((idx, max(2, len(vocab))))
+                card = max(2, len(vocab))
+                self.cardinalities_.append((idx, card))
+                if card > self.max_ohe_cardinality:
+                    # Save integer keys (0..card-1 known, card = missing) for high-card OOF target encoding
+                    k_arr = np.full(len(col), card, dtype=np.int64)
+                    for i, (v, is_m) in enumerate(zip(col, miss)):
+                        if not is_m:
+                            k_arr[i] = vocab.get(_cat_key(v), card + 1)
+                    cat_train_keys[idx] = k_arr
             else:
                 self.num_indices_.append(idx)
                 f = col.astype(np.float64)
@@ -346,7 +382,52 @@ class TabularPreprocessor:
             self.qn_ref_ = None
             self.qn_vals_ = None
 
-        # Build OHE slice layout matching `X_raw` (high-cardinality falls back to 1-col frequency)
+        if y is not None:
+            self.fit_target(y, task_type=task_type)
+
+        # v0.4: Fit leak-free 5-fold out-of-fold empirical-Bayes target encoding for high-cardinality (>128) cols
+        if y is not None and len(cat_train_keys) > 0 and n_rows_fit >= 10:
+            y_enc = self.transform_target(y)
+            n_cls = len(self.classes_) if self.classes_ is not None else 1
+            if self.task_type_ == "regression":
+                y_mat = y_enc.astype(np.float64)[:, None]
+                is_prob = False
+            elif self.task_type_ == "binary":
+                y_mat = y_enc.astype(np.float64)[:, None]
+                is_prob = True
+            elif n_cls <= 16:
+                y_mat = np.eye(n_cls, dtype=np.float64)[y_enc.astype(np.int64)]
+                is_prob = True
+            else:
+                y_mat = None
+                is_prob = False
+
+            if y_mat is not None:
+                n_splits = min(5, n_rows_fit)
+                kf = KFold(n_splits=n_splits, shuffle=True, random_state=0)
+                splits = list(kf.split(np.arange(n_rows_fit)))
+                cat_card_lookup = {c: card for c, card in self.cardinalities_}
+                for c, k_arr in cat_train_keys.items():
+                    card = cat_card_lookup[c]
+                    n_buckets = card + 2  # 0..card-1 known, card=missing, card+1=unseen prior
+                    oof_raw = np.zeros((n_rows_fit, y_mat.shape[1]), dtype=np.float64)
+                    for tr_f, va_f in splits:
+                        tbl_f = _fit_empirical_bayes_table(
+                            k_arr[tr_f], y_mat[tr_f], n_buckets=n_buckets, smooth=10.0
+                        )
+                        oof_raw[va_f] = tbl_f[k_arr[va_f]]
+                    oof_sc = _scale_target_enc(oof_raw, is_prob)
+                    mu = oof_sc.mean(axis=0)
+                    sd = oof_sc.std(axis=0) + 1e-6
+                    self._te_oof_[c] = ((oof_sc - mu) / sd).astype(np.float32)
+
+                    full_tbl = _fit_empirical_bayes_table(
+                        k_arr, y_mat, n_buckets=n_buckets, smooth=10.0
+                    )
+                    full_sc = _scale_target_enc(full_tbl, is_prob)
+                    self.te_table_[c] = ((full_sc - mu) / sd).astype(np.float32)
+
+        # Build OHE slice layout matching `X_raw` (high-cardinality uses frequency + optional target encoding)
         cat_card_map = {c: card for c, card in self.cardinalities_}
         self.ohe_slices_ = []
         self.ple_skip_slices_ = []
@@ -355,7 +436,10 @@ class TabularPreprocessor:
         for c in range(self.n_features_in_):
             if c in cat_card_map:
                 card = cat_card_map[c]
-                w = card if card <= self.max_ohe_cardinality else 1
+                if card <= self.max_ohe_cardinality:
+                    w = card
+                else:
+                    w = 1 + (int(self.te_table_[c].shape[1]) if c in self.te_table_ else 0)
                 self.ohe_slices_.append((cur, cur + w))
                 self.ple_skip_slices_.append((cur_ple, cur_ple + w))
                 cur += w
@@ -367,9 +451,6 @@ class TabularPreprocessor:
                 cur_ple += eff_bins
         self.raw_dim_ = cur
         self.ple_skip_dim_ = cur_ple
-
-        if y is not None:
-            self.fit_target(y, task_type=task_type)
 
         self.is_fitted_ = True
         return self
@@ -412,8 +493,14 @@ class TabularPreprocessor:
         assert self.label_encoder_ is not None
         return self.label_encoder_.inverse_transform(y_pred.astype(np.int64))
 
-    def transform(self, X: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Return `(X_jepa [N, D], X_raw [N, raw_dim], missing_mask [N, D])`."""
+    def transform(
+        self, X: Any, *, use_oof: bool = False
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Return `(X_jepa [N, D], X_raw [N, raw_dim], missing_mask [N, D])`.
+
+        Pass `use_oof=True` only on the training split during `fit()` so high-cardinality
+        (>128) target encodings use leak-free out-of-fold values rather than full-train means.
+        """
         if not self.is_fitted_:
             raise RuntimeError("TabularPreprocessor must be fitted before transform().")
         cols, _, _ = self._extract_columns(X)
@@ -428,6 +515,7 @@ class TabularPreprocessor:
         X_raw = np.zeros((n, self.raw_dim_), dtype=np.float32)
         miss_mask = np.zeros((n, D), dtype=bool)
         cat_set = set(self.cat_indices_)
+        cat_card_map = {c: card for c, card in self.cardinalities_}
 
         for c in range(D):
             col = cols[c]
@@ -437,16 +525,31 @@ class TabularPreprocessor:
                 miss_mask[:, c] = miss
                 vocab = self.cat_vocab_[c]
                 mode_id = self.cat_mode_id_[c]
+                card = cat_card_map[c]
                 ids = np.full(n, mode_id, dtype=np.int64)
+                te_keys = np.full(n, card, dtype=np.int64) if c in self.te_table_ else None
                 for i in range(n):
                     if not miss[i]:
-                        ids[i] = vocab.get(_cat_key(col[i]), mode_id)
+                        key = _cat_key(col[i])
+                        vid = vocab.get(key, -1)
+                        if vid >= 0:
+                            ids[i] = vid
+                            if te_keys is not None:
+                                te_keys[i] = vid
+                        elif te_keys is not None:
+                            te_keys[i] = card + 1  # unseen category -> smoothed global prior
                 X_jepa[:, c] = ids.astype(np.float32)
-                if (e - s) > 1:
+                if card <= self.max_ohe_cardinality and (e - s) == card:
                     X_raw[np.arange(n), s + ids] = 1.0
                 else:
                     freqs = np.asarray(self.cat_freq_.get(c, [1.0]), dtype=np.float32)
                     X_raw[:, s] = freqs[np.clip(ids, 0, len(freqs) - 1)]
+                    if c in self.te_table_ and (e - s) > 1:
+                        if use_oof and c in self._te_oof_ and len(self._te_oof_[c]) == n:
+                            X_raw[:, s + 1 : e] = self._te_oof_[c]
+                        else:
+                            assert te_keys is not None
+                            X_raw[:, s + 1 : e] = self.te_table_[c][te_keys]
             else:
                 f = col.astype(np.float64)
                 miss = ~np.isfinite(f)
@@ -525,6 +628,7 @@ class TabularPreprocessor:
             "cat_vocab_": self.cat_vocab_,
             "cat_mode_id_": self.cat_mode_id_,
             "cat_freq_": self.cat_freq_,
+            "te_table_": self.te_table_,
             "ohe_slices_": self.ohe_slices_,
             "raw_dim_": self.raw_dim_,
             "task_type_": self.task_type_,
@@ -566,6 +670,11 @@ class TabularPreprocessor:
         obj.cat_vocab_ = {int(k): dict(v) for k, v in st["cat_vocab_"].items()}
         obj.cat_mode_id_ = {int(k): int(v) for k, v in st["cat_mode_id_"].items()}
         obj.cat_freq_ = {int(k): list(v) for k, v in st.get("cat_freq_", {}).items()}
+        obj.te_table_ = {
+            int(k): np.asarray(v, dtype=np.float32)
+            for k, v in st.get("te_table_", {}).items()
+        }
+        obj._te_oof_ = {}
         obj.task_type_ = st["task_type_"]
         obj.y_mean_ = float(st["y_mean_"])
         obj.y_std_ = float(st["y_std_"])

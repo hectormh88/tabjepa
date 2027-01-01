@@ -14,10 +14,100 @@ Implements:
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
+from contextlib import contextmanager
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+
+@contextmanager
+def no_dropout(module: nn.Module) -> Iterator[None]:
+    """Temporarily disable Dropout and MultiheadAttention dropout without touching BN/eval flags.
+
+    Closes the non-BN `.train()` vs `.eval()` dropout capacity illusion (`zju3dv/SADL#16`)
+    while preserving gradient flow through the encoder.
+    """
+    saved_drop: list[tuple[nn.Module, bool]] = []
+    saved_mha: list[tuple[nn.MultiheadAttention, float]] = []
+    for sub in module.modules():
+        if isinstance(
+            sub, (nn.Dropout, nn.Dropout1d, nn.Dropout2d, nn.Dropout3d, nn.AlphaDropout)
+        ):
+            saved_drop.append((sub, sub.training))
+            sub.training = False
+        elif isinstance(sub, nn.MultiheadAttention) and sub.dropout > 0.0:
+            saved_mha.append((sub, float(sub.dropout)))
+            sub.dropout = 0.0
+    try:
+        yield
+    finally:
+        for sub, was_training in saved_drop:
+            sub.training = was_training
+        for mha, orig_p in saved_mha:
+            mha.dropout = orig_p
+
+
+@torch.no_grad()
+def compute_representation_health(
+    embeddings: np.ndarray | torch.Tensor,
+    dead_var_threshold: float = 1e-4,
+    collapse_std_threshold: float = 1e-3,
+    collapse_dead_pct: float = 0.5,
+) -> dict[str, float | bool]:
+    """Compute amplitude-gated representation health diagnostics (`SADL#16` guard).
+
+    Scale-invariant `RankMe` can stay deceptively high on micro-amplitude numerical noise
+    when dimensions collapse (`std < 1e-3`). `gated_rankme` zeroes out `rankme` whenever
+    amplitude collapse is detected via `dead_dims_pct` or `mean_dim_std`.
+    """
+    if isinstance(embeddings, torch.Tensor):
+        z = embeddings.detach().float().cpu().numpy()
+    else:
+        z = np.asarray(embeddings, dtype=np.float32)
+    if z.ndim == 3:
+        z_flat = z.reshape(z.shape[0], -1)
+    elif z.ndim == 2:
+        z_flat = z
+    else:
+        raise ValueError(f"Expected 2D or 3D embeddings, got shape {z.shape}")
+
+    n_rows, n_cols = z_flat.shape
+    if n_rows > 4096:
+        rng = np.random.default_rng(0)
+        z_sub = z_flat[rng.choice(n_rows, size=4096, replace=False)]
+    else:
+        z_sub = z_flat
+
+    dim_var = np.var(z_sub, axis=0)
+    mean_dim_var = float(np.mean(dim_var))
+    mean_dim_std = float(np.mean(np.sqrt(np.maximum(dim_var, 0.0))))
+    dead_dims_pct = float(np.mean(dim_var < dead_var_threshold))
+
+    t = torch.from_numpy(z_sub - z_sub.mean(axis=0, keepdims=True)).double()
+    if t.size(1) > 4096:
+        gram = t @ t.T
+        eigvals = torch.linalg.eigvalsh(gram).clamp_min(0.0)
+        s = torch.sqrt(eigvals)
+    else:
+        s = torch.linalg.svdvals(t)
+    s_sum = s.sum().clamp_min(1e-12)
+    p = s / s_sum
+    rankme = float(torch.exp(-(p * torch.log(p + 1e-7)).sum()).item())
+
+    collapsed = bool(dead_dims_pct >= collapse_dead_pct or mean_dim_std < collapse_std_threshold)
+    gated_rankme = 0.0 if collapsed else rankme
+    return {
+        "rankme": rankme,
+        "gated_rankme": gated_rankme,
+        "dead_dims_pct": dead_dims_pct,
+        "mean_dim_var": mean_dim_var,
+        "mean_dim_std": mean_dim_std,
+        "amplitude_collapsed": collapsed,
+        "n_dims": float(n_cols),
+    }
 
 
 class VISRegularizer(nn.Module):
@@ -157,11 +247,12 @@ class SADLRegularizer(nn.Module):
         n, d = h_c.shape
         cov_hz = (h_c.T @ z_c) / float(n)
         eye = torch.eye(d, device=h_c.device, dtype=torch.float32)
-        scale_h = cov_h.diagonal().mean().clamp_min(self.eps)
-        scale_z = cov_z.diagonal().mean().clamp_min(self.eps)
-        chol_h = _safe_cholesky(cov_h + self.ridge * scale_h * eye)
-        chol_z = _safe_cholesky(cov_z + self.ridge * scale_z * eye)
-        left_w = torch.linalg.solve_triangular(chol_h, cov_hz, upper=False)
+        scale_h = cov_h.diagonal().mean().detach().clamp_min(self.eps)
+        scale_z = cov_z.diagonal().mean().detach().clamp_min(self.eps)
+        chol_h = _safe_cholesky(cov_h / scale_h + self.ridge * eye)
+        chol_z = _safe_cholesky(cov_z / scale_z + self.ridge * eye)
+        cov_hz_norm = cov_hz / torch.sqrt(scale_h * scale_z)
+        left_w = torch.linalg.solve_triangular(chol_h, cov_hz_norm, upper=False)
         canon = torch.linalg.solve_triangular(chol_z, left_w.T, upper=False).T
         gram = canon @ canon.T
         _, logdet = torch.linalg.slogdet(eye + self.snr * gram)

@@ -1,4 +1,4 @@
-"""Showcase of TabJEPA's 4 native superpowers beyond XGBoost."""
+"""Showcase of TabJEPA v0.4's 6 native self-supervised superpowers beyond XGBoost."""
 
 from __future__ import annotations
 
@@ -23,13 +23,17 @@ def main() -> None:
 
     model = TabJEPAClassifier(
         preset="fast",
-        readout="auto",
+        readout="joint_jepa",
         missing_strategy="latent",
         random_state=42,
     )
     model.fit(X_lab, y_lab, X_unlabeled=X_unlab)
     print(model.explain_config())
-    print(f"\n[Clean Test] Accuracy: {accuracy_score(y_test, model.predict(X_test)) * 100:.2f}%")
+    health = model.representation_health(X_test)
+    print(
+        f"\n[Clean Test] Accuracy: {accuracy_score(y_test, model.predict(X_test)) * 100:.2f}% | "
+        f"dead_dims={health['dead_dims_pct'] * 100:.1f}%, gated_rankme={health['gated_rankme']:.1f}"
+    )
 
     # 2) Unexpected 40% missing features at inference (zero retraining!)
     X_miss = X_test.copy()
@@ -60,7 +64,15 @@ def main() -> None:
         f"mean_std={unc.mean():.4f} | coverage={cov * 100:.1f}% (avg set size={avg_sz:.2f})"
     )
 
-    # 5) Self-sparsifying S²-JEPA embeddings & exact nearest-neighbor search
+    # 5) Unsupervised JEPA Test-Time Adaptation under calibration drift (0 shifted labels!)
+    X_shift = X_test.copy()
+    X_shift[:, :8] = X_shift[:, :8] * 1.45 + 0.75
+    acc_before = accuracy_score(y_test, model.predict(X_shift)) * 100
+    adapted = model.adapt(X_shift, steps=40, lr=5e-4, inplace=False)
+    acc_after = accuracy_score(y_test, adapted.predict(X_shift)) * 100
+    print(f"[Zero-Label JEPA TTA (Calibration Drift)] Accuracy: {acc_before:.2f}% -> {acc_after:.2f}%")
+
+    # 6) Self-sparsifying S²-JEPA embeddings & exact nearest-neighbor search
     model.fit_sparse_index(X[:2400], target_sparsity=0.90)
     S_csr = model.encode(X_test, sparse=True, as_csr=True)
     sparsity = 1.0 - S_csr.nnz / (S_csr.shape[0] * S_csr.shape[1])

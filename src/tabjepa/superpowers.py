@@ -23,7 +23,9 @@ from tabjepa.architecture import (
     VarTJEPAPredictor,
     gather_tokens,
 )
+from tabjepa.objectives import sample_feature_masks_gpu
 from tabjepa.pretrain import extract_embeddings, set_all_seeds
+from tabjepa.sadl import SIGRegRegularizer, no_dropout
 
 
 @torch.inference_mode()
@@ -634,4 +636,206 @@ def compute_conformal_cls_scores(probs_val: np.ndarray, y_val: np.ndarray) -> np
     y_i = y_val.astype(np.int64)
     p_true = probs_val[np.arange(len(y_i)), y_i]
     return (1.0 - p_true).astype(np.float32)
+
+
+def adapt_jepa_tta(
+    encoder: TabularJEPAEncoder,
+    predictor: TabularJEPAPredictor,
+    X_shift_model: np.ndarray,
+    tok_mu_src: np.ndarray,
+    tok_std_src: np.ndarray,
+    device: torch.device,
+    *,
+    steps: int = 40,
+    lr: float = 5e-4,
+    batch_size: int = 256,
+    scope: str = "early",
+    jepa_weight: float = 1.0,
+    align_weight: float = 1.0,
+    anchor_weight: float = 0.05,
+    sigreg_weight: float = 0.05,
+    seed: int = 42,
+) -> dict[str, float]:
+    """Unsupervised JEPA Test-Time Adaptation (TTA) for calibration/sensor drift (zero shifted labels).
+
+    Adapts `encoder` parameters (default `scope="early"`: tokenizer + all LayerNorms) while keeping
+    the source `predictor` and downstream head frozen, minimizing:
+      1. Frozen-predictor JEPA cross-column consistency (restores source feature relations),
+      2. Source-manifold latent token moment alignment `(tok_mu_src, tok_std_src)` (re-centers
+         shifted latents into the frozen readout head's coordinate frame),
+      3. Small `SIGReg` anti-collapse guard (inside `no_dropout`),
+      4. L2 anchor to pre-adaptation weights `theta_0` (prevents runaway drift).
+
+    Note: Intended for measurement/calibration/sensor covariate drift where `P(y | z)` stays
+    invariant — not for subpopulation or label-shift extrapolation.
+    """
+    n_samples = len(X_shift_model)
+    if n_samples < 4 or steps <= 0:
+        return {"steps": 0.0, "jepa_loss_start": 0.0, "jepa_loss_end": 0.0, "align_loss_end": 0.0}
+
+    set_all_seeds(seed)
+    encoder.to(device).train()
+    predictor.to(device).eval()
+
+    saved_pred_req = [p.requires_grad for p in predictor.parameters()]
+    for p in predictor.parameters():
+        p.requires_grad_(False)
+
+    saved_enc_req = [p.requires_grad for p in encoder.parameters()]
+    adapt_params: list[nn.Parameter] = []
+    if scope == "ln":
+        for p in encoder.parameters():
+            p.requires_grad_(False)
+        for sub in encoder.modules():
+            if isinstance(sub, nn.LayerNorm):
+                for p in sub.parameters():
+                    p.requires_grad_(True)
+                    adapt_params.append(p)
+    elif scope == "early":
+        for p in encoder.parameters():
+            p.requires_grad_(False)
+        for p in encoder.tokenizer.parameters():
+            p.requires_grad_(True)
+            adapt_params.append(p)
+        for sub in encoder.modules():
+            if isinstance(sub, nn.LayerNorm):
+                for p in sub.parameters():
+                    if not p.requires_grad:
+                        p.requires_grad_(True)
+                        adapt_params.append(p)
+    elif scope == "all":
+        for p in encoder.parameters():
+            p.requires_grad_(True)
+            adapt_params.append(p)
+    else:
+        raise ValueError(f"Unknown TTA scope {scope!r}. Choose 'early', 'ln', or 'all'.")
+
+    if not adapt_params:
+        for p, r in zip(encoder.parameters(), saved_enc_req):
+            p.requires_grad_(r)
+        for p, r in zip(predictor.parameters(), saved_pred_req):
+            p.requires_grad_(r)
+        encoder.eval()
+        return {"steps": 0.0, "jepa_loss_start": 0.0, "jepa_loss_end": 0.0, "align_loss_end": 0.0}
+
+    anchor_ref = [p.detach().clone() for p in adapt_params]
+    opt = torch.optim.AdamW(adapt_params, lr=float(lr), weight_decay=0.0)
+
+    X_t = torch.from_numpy(np.ascontiguousarray(X_shift_model, dtype=np.float32)).to(device)
+    mu_src = torch.from_numpy(np.ascontiguousarray(tok_mu_src, dtype=np.float32)).to(device)
+    std_src = (
+        torch.from_numpy(np.ascontiguousarray(tok_std_src, dtype=np.float32))
+        .to(device)
+        .clamp_min(1e-4)
+    )
+
+    D = encoder.n_features
+    n_reg = encoder.n_reg_tokens
+    d_model = encoder.d_model
+    min_ctx = max(1, round(D * 0.15))
+    max_ctx = max(min_ctx, round(D * 0.40))
+    min_trgt = max(1, round(D * 0.15))
+    max_trgt = max(min_trgt, round(D * 0.40))
+    eff_bs = min(int(batch_size), n_samples)
+
+    sigreg = SIGRegRegularizer(num_proj=128, weight=1.0).to(device) if sigreg_weight > 0.0 else None
+    g_idx = torch.Generator(device=device).manual_seed(seed)
+    g_mask = torch.Generator(device=device).manual_seed(seed + 10_000)
+
+    jepa_start = 0.0
+    jepa_end = 0.0
+    align_end = 0.0
+
+    try:
+        for st_i in range(int(steps)):
+            idx = (
+                torch.arange(n_samples, device=device)
+                if eff_bs == n_samples
+                else torch.randint(0, n_samples, (eff_bs,), device=device, generator=g_idx)
+            )
+            xb = X_t[idx]
+
+            with no_dropout(encoder):
+                z_full = encoder(xb, masks=None).float()
+
+                if align_weight > 0.0:
+                    b_mu = z_full.mean(dim=0)
+                    b_std = z_full.std(dim=0, unbiased=False).clamp_min(1e-4)
+                    align_loss = (
+                        (b_mu - mu_src).square().mean() + (b_std - std_src).square().mean()
+                    )
+                else:
+                    align_loss = torch.zeros((), device=device, dtype=torch.float32)
+
+                if jepa_weight > 0.0 and D >= 2:
+                    masks_enc, masks_pred = sample_feature_masks_gpu(
+                        batch_size=len(xb),
+                        n_features=D,
+                        min_ctx=min_ctx,
+                        max_ctx=max_ctx,
+                        min_trgt=min_trgt,
+                        max_trgt=max_trgt,
+                        num_preds=2,
+                        device=device,
+                        rng=g_mask,
+                        n_reg_tokens=n_reg,
+                    )
+                    z_ctx = encoder(xb, masks=masks_enc)
+                    h_tgt = F.layer_norm(z_full.detach(), (d_model,))
+                    h_tgt_hid = gather_tokens(h_tgt, masks_pred)
+                    if isinstance(predictor, VarTJEPAPredictor):
+                        mu_hid, logvar_hid, _ = predictor.forward_variational(
+                            z_ctx, masks_enc, masks_pred
+                        )
+                        sq_err = (mu_hid.float() - h_tgt_hid).square()
+                        var_p = logvar_hid.float().exp()
+                        jepa_loss = (0.5 * (sq_err / var_p + logvar_hid.float())).mean()
+                    else:
+                        z_pred = predictor(z_ctx, masks_enc, masks_pred)
+                        jepa_loss = (z_pred.float() - h_tgt_hid).abs().mean()
+                else:
+                    jepa_loss = torch.zeros((), device=device, dtype=torch.float32)
+
+                reg_loss = sigreg(z_full) if sigreg is not None else torch.zeros((), device=device)
+
+            if anchor_weight > 0.0:
+                anchor_loss = sum(
+                    (p - p0).square().mean() for p, p0 in zip(adapt_params, anchor_ref)
+                ) / float(len(adapt_params))
+            else:
+                anchor_loss = torch.zeros((), device=device, dtype=torch.float32)
+
+            total_loss = (
+                float(jepa_weight) * jepa_loss
+                + float(align_weight) * align_loss
+                + float(sigreg_weight) * reg_loss
+                + float(anchor_weight) * anchor_loss
+            )
+            if not torch.isfinite(total_loss):
+                break
+
+            opt.zero_grad(set_to_none=True)
+            total_loss.backward()
+            torch.nn.utils.clip_grad_norm_(adapt_params, 1.0)
+            opt.step()
+
+            jv = float(jepa_loss.detach().item())
+            if st_i == 0:
+                jepa_start = jv
+            jepa_end = jv
+            align_end = float(align_loss.detach().item())
+    finally:
+        for p, r in zip(encoder.parameters(), saved_enc_req):
+            p.requires_grad_(r)
+        for p, r in zip(predictor.parameters(), saved_pred_req):
+            p.requires_grad_(r)
+        encoder.eval()
+        predictor.eval()
+
+    return {
+        "steps": float(steps),
+        "jepa_loss_start": jepa_start,
+        "jepa_loss_end": jepa_end,
+        "align_loss_end": align_end,
+    }
 

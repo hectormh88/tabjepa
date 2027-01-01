@@ -8,13 +8,14 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://github.com/hectormh88/tabjepa/blob/main/pyproject.toml)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.4%2B-ee4c2c.svg)](https://pytorch.org)
 
-`tabjepa` distills empirical laws discovered across **300+ controlled tabular JEPA experiments** ([`t-jepa-sadl-benchmark`](https://github.com/hectormh88/t-jepa-sadl-benchmark)) and 2025–2026 tabular & JEPA breakthroughs (**`LeJEPA / SIGReg`**, **`SADL`**, **`Tail-Aware PLE` & `PLR`**, **`TabM` BatchEnsemble**, **`HL-Gauss`**, **`Var-T-JEPA`**, **`360°-JEPA`**, **`CARE`**, **`JEPA-Loc`**, **`S²-JEPA`**) into a clean, modular PyTorch library designed to **rival and outperform XGBoost & LightGBM while adding 5 native superpowers**:
+`tabjepa` distills empirical laws discovered across **500+ controlled tabular JEPA experiments** ([`t-jepa-sadl-benchmark`](https://github.com/hectormh88/t-jepa-sadl-benchmark)) and 2025–2026 tabular & JEPA breakthroughs (**`LeJEPA / SIGReg`**, **`SADL`**, **`Tail-Aware PLE` & `PLR`**, **`TabM` BatchEnsemble**, **`HL-Gauss`**, **`Var-T-JEPA`**, **`360°-JEPA`**, **`CARE`**, **`JEPA-Loc`**, **`S²-JEPA`**) into a clean, modular PyTorch library designed to **rival XGBoost & LightGBM while adding 6 native self-supervised superpowers**:
 
-1. **Reusable semi-supervised pretraining (`pretrain()` → `fit_head()` & `X_unlabeled`):** Pretrain once on unlabeled rows (even with VRAM-safe streaming on large tables), then attach multiple downstream classification or regression heads in seconds via `clone_pretrained().fit_head()`.
-2. **Native missing values at inference (`NaN`), with zero retraining:** When 40% of cells drop out unexpectedly at inference, `tabjepa v0.2` beats XGBoost and LightGBM models **trained only on complete data** on 9/9 datasets (vs. XGBoost: `+43.9 pp` on Bank Marketing, `+29.1 pp` on 1000-class ALOI, `+12.5 pp` on 100-class Helena). Against an XGBoost that also saw missing values during training, the default `readout="auto"` loses, but `readout="masked_blend"` (new in `v0.3`) wins on 6/8 datasets tested and ties on 2: see *Missing-aware readouts* below.
-3. **Zero-label OOD & structural column diagnostics (`ood_score()`, `column_diagnostics()`):** `SIGReg + EMA` and `JEPA-Loc` deliver **`0.82–1.000` OOD AUROC** across all 9 real datasets (`1.000` on Helena & Jannis, `0.999` on ALOI & Diamonds, `0.995` on Credit Default, `0.985` on California) before seeing a single label.
-4. **Calibrated uncertainty, quantiles & guaranteed Conformal Prediction (`predict_uncertainty()`, `predict_quantiles()`, `predict_interval()`, `predict_set()`):** Parameter-efficient `TabM` ensembling + `HL-Gauss` distributional regression + automatic Temperature Scaling (`ECE 0.005–0.025`) + finite-sample Split Conformal Prediction hitting **`88.9%–91.6%` empirical coverage** at `alpha=0.10`.
-5. **Self-sparsifying embeddings & similarity search (`S²-JEPA`):** Produces ~90–95% sparse CSR row vectors for exact nearest-neighbor retrieval, lookalike search, and tabular RAG.
+1. **Reusable semi-supervised pretraining & joint co-training (`pretrain()` → `fit_head()`, `X_unlabeled`, `readout="joint_jepa"`):** Pretrain once on unlabeled rows (with VRAM-safe streaming on large tables), attach multiple heads via `clone_pretrained().fit_head()`, or keep the JEPA predictor and `X_unlabeled` live during supervised training via `readout="joint_jepa_auto"` (new in `v0.4.0`).
+2. **Unsupervised Test-Time Adaptation under calibration/sensor drift (`adapt()`, `reset_adaptation()` — new in `v0.4.0`):** Adapt the encoder to measurement/scale/offset distribution shift with **zero shifted labels** using the frozen JEPA world-model predictor + latent moment alignment — beating unadapted XGBoost on **15/16 shifted runs across 8 datasets (`−1.4%` to `−53.3%` lower error)**.
+3. **Native missing values at inference (`NaN`), with zero retraining:** When 40% of cells drop out unexpectedly at inference, `tabjepa v0.2` beats XGBoost and LightGBM models **trained only on complete data** on 9/9 datasets. Against an XGBoost that also saw missing values during training, the default `readout="auto"` loses, whereas `readout="masked_blend"` (`v0.3`) wins on 6/8 datasets tested and ties on 2, and `readout="joint_jepa_auto"` (`v0.4`) beats XGBoost on 13/14 semi-supervised 500-label runs with 40% missing cells.
+4. **Zero-label OOD, structural column & amplitude-gated health diagnostics (`ood_score()`, `column_diagnostics()`, `representation_health()`):** `SIGReg + EMA` (with `no_dropout` regularization hardening in `v0.4.0`) and `JEPA-Loc` deliver **`0.82–1.000` OOD AUROC** across real datasets before seeing a single label.
+5. **Calibrated uncertainty, quantiles & guaranteed Conformal Prediction (`predict_uncertainty()`, `predict_quantiles()`, `predict_interval()`, `predict_set()`):** Parameter-efficient `TabM` ensembling + `HL-Gauss` distributional regression + automatic Temperature Scaling (`ECE 0.005–0.025`) + finite-sample Split Conformal Prediction hitting **`88.9%–91.6%` empirical coverage** at `alpha=0.10`.
+6. **Self-sparsifying embeddings & similarity search (`S²-JEPA`):** Produces ~90–95% sparse CSR row vectors for exact nearest-neighbor retrieval, lookalike search, and tabular RAG.
 
 ![TabJEPA v0.2.0 9-Dataset Benchmark vs. XGBoost & LightGBM](https://raw.githubusercontent.com/hectormh88/tabjepa/main/docs/figures/tabjepa_benchmark_9datasets.png)
 
@@ -83,15 +84,21 @@ y_pt, lo90, hi90 = reg.predict_interval(X_te_reg, alpha=0.10)
 
 # 4. Native JEPA superpowers on the exact same model
 ood_scores = model.ood_score(X_test)              # JEPA-Loc zero-label anomaly score
+health     = model.representation_health(X_test)  # dead_dims_pct + amplitude-gated RankMe (v0.4)
 col_report = model.column_diagnostics(X_test)     # per-column predictability + importance
 sparse_emb = model.encode(X_test, sparse=True)    # S²-JEPA ~92% sparse embeddings
 indices, sims = model.search(X_test, k=10)        # exact cosine similarity retrieval
 
-# 5. Single-file serialization (weights, PLE/PLR preprocessor, HL-Gauss, calibration, conformal, OOD, sparse index)
+# 5. Single-file serialization (weights, PLE/PLR/OOF-TE preprocessor, HL-Gauss, calibration, conformal, OOD, sparse index)
 model.save_model("my_model.tjepa")
 loaded = TabJEPAClassifier.load_model("my_model.tjepa")
 
-# 6. Strongest readout, and robust to missing cells (v0.3, opt-in, needs tabjepa[xgb])
+# 6. Joint semi-supervised JEPA co-training & zero-label Test-Time Adaptation (v0.4, opt-in)
+semi = TabJEPAClassifier(readout="joint_jepa").fit(X_labeled, y_labeled, X_unlabeled=X_unlabeled)
+adapted = semi.adapt(X_shifted_unlabeled, inplace=False)  # 0 labels from shifted domain!
+y_shift_pred = adapted.predict(X_shifted_unlabeled)
+
+# 7. Missing-aware ensemble readout (v0.3, opt-in, needs tabjepa[xgb])
 best = TabJEPAClassifier(readout="masked_blend").fit(X_train, y_train)
 best.predict_proba(X_with_nans)                   # any subset of columns may be NaN, no retraining
 ```
@@ -124,11 +131,14 @@ Because no single self-supervised objective or tokenizer is universally optimal 
 | Parameter | Options | Empirical `"auto"` Default |
 |---|---|---|
 | `num_embedding` | `"auto"`, `"ple"`, `"plr"`, `"linear"` | `"plr"` (Quantile-Normal + Periodic Fourier) for wider classification ($D > 16$, $n_{\text{num}} \ge 8$); `"ple"` (Tail-Aware Piecewise Linear, 32 bins) for compact/regression tables ($N \ge 1000$); `"linear"` for $N < 1000$ or all-categorical. |
-| `anti_collapse` | `"auto"`, `"sigreg"`, `"sadl"`, `"sadl_sigreg"`, `"visreg"`, `"none"` | `"sigreg"` (`LeJEPA` Epps-Pulley `SIGReg` + EMA, faster + stronger accuracy & OOD) on classification & wide tables; `"sadl"` (`VISReg` + capacity matching) on compact low-D regression ($D \le 16$). |
+| `anti_collapse` | `"auto"`, `"sigreg"`, `"sadl"`, `"sadl_sigreg"`, `"visreg"`, `"none"` | `"sigreg"` (`LeJEPA` Epps-Pulley `SIGReg` + EMA, faster + stronger accuracy & OOD) on classification & wide tables; `"sadl"` (`VISReg` + capacity matching with detached ridge scale) on compact low-D regression ($D \le 16$). |
+| `use_no_dropout_reg` | `bool` (default `True`) | Disables `Dropout` and attention dropout during the unmasked `SADL`/`SIGReg` pass (`v0.4.0`, `SADL#16` hardening) so regularized geometry matches `.eval()` with zero overhead. |
+| `mask_strategy` | `"uniform"`, `"corr_block"` | `"uniform"` by default; `"corr_block"` (`v0.4.0`, opt-in) clusters correlated numerical columns to mask collinear twins together on wide tables ($D \ge 50$). |
 | `target_loss` | `"ln_l1"`, `"mse"`, `"variational"` | `"ln_l1"` (parameter-free `LayerNorm` + L1); `"variational"` enables `Var-T-JEPA` heteroscedastic $\beta$-NLL pretraining & NLL OOD scoring. |
 | `visible_weight` | `"auto"` or `float` | `0.5` when $T/d \le 0.25$ (`P2B`), `0.0` when $T/d > 0.25$ (`P2A` — avoids visible-echo contraction). |
 | `feature_suppression` | `"auto"`, `"none"`, `"care"`, `"diff_mask"`, `"cib"`, `"anchor"`, `"care_diff"` | `"care"` on predominantly numeric dense tables ($\ge 75\%$ num, $D \ge 16$, $T/d \le 0.30$, `zero_frac < 0.30`), `"none"` otherwise. |
-| `readout` | `"auto"`, `"frozen_tabm"`, `"lp_ft_tabm"`, `"lp_ft_tabm_skip"`, `"masked_blend"`, `"masked_auto"`, `"masked_tabm"`, `"masked_tabm_gentle"`, `"frozen_mlp"`, `"lp_ft"`, `"lp_ft_skip"`, `"hybrid_xgb"` | Compares `frozen_tabm`, pure-`fp32` `lp_ft_tabm`, and `lp_ft_tabm_skip` (Tail-Aware PLE skip) on validation (+ `hybrid_xgb` if `include_hybrid_in_auto=True`). The `masked_*` readouts are opt-in: `"auto"` never selects them. |
+| `readout` | `"auto"`, `"frozen_tabm"`, `"lp_ft_tabm"`, `"lp_ft_tabm_skip"`, `"joint_jepa"`, `"joint_jepa_skip"`, `"joint_jepa_auto"`, `"masked_blend"`, `"masked_auto"`, `"masked_tabm"`, `"masked_tabm_gentle"`, `"frozen_mlp"`, `"lp_ft"`, `"lp_ft_skip"`, `"hybrid_xgb"` | Compares `frozen_tabm`, pure-`fp32` `lp_ft_tabm`, and `lp_ft_tabm_skip` on validation (+ `hybrid_xgb` if `include_hybrid_in_auto=True`). Both `joint_jepa*` (`v0.4`) and `masked_*` (`v0.3`) are opt-in: `"auto"` never selects them. |
+| `jepa_cotrain_weight` | `float` (default `0.15`) | Weight of the live JEPA predictor + regularizer branch inside `readout="joint_jepa*"` (`0.25` works well for few-label semi-supervised learning). |
 | `regression_loss` | `"auto"`, `"hl_gauss"`, `"mse"` | `"hl_gauss"` (51-bin Gaussian-smoothed histogram loss) on regression: bounded NaN resilience, `-23%` tighter conformal intervals, and native `predict_quantiles()`. |
 | `calibrate` | `bool` (default `True`) | Fits post-hoc Temperature Scaling (classification) and Split Conformal calibration scores on the validation split. |
 | `missing_strategy` | `"auto"`, `"latent"`, `"median"` | `"latent"` (in-distribution JEPA predictor imputation) for $D \ge 12$ non-sparse tables, `"median"` otherwise. |
@@ -139,7 +149,56 @@ Need automated search over pretraining objectives as well? Use `model.auto_tune(
 
 ---
 
-## Missing-Aware Readouts (new in `v0.3.0`)
+## JEPA-Centric Upgrades (new in `v0.4.0`)
+
+`v0.4.0` strengthens the **JEPA mechanism itself** across 177 controlled GPU runs on 9 real datasets (including 2 unseen confirmation datasets, `taiwanese-bankruptcy` $D=94$ and `heloc` $D=23$), audited strictly against `pretrain_epochs=0` (`no_jepa`) and `v0.3.0`.
+
+### 1. Unsupervised JEPA Test-Time Adaptation (`adapt()` / `reset_adaptation()`)
+
+When production tables experience **calibration, scale, offset, or sensor drift** with **zero labels from the shifted domain**, static models (XGBoost, LightGBM, CatBoost, unadapted neural nets) degrade sharply. `model.adapt(X_unlabeled_shifted)` adapts only early encoder layers (tokenizer + `LayerNorm`s) while keeping the source JEPA predictor and readout head frozen, combining:
+1. Frozen-predictor JEPA cross-column consistency,
+2. Source-manifold latent token moment alignment (`tta_tok_mu_`, `tta_tok_std_`),
+3. Lightweight `SIGReg` anti-collapse inside `no_dropout`, and an $L_2$ anchor to pre-adaptation weights $\theta_0$.
+
+**Calibration-drift benchmark (50% of numeric columns shifted in scale/bias + noise, 0 shifted labels, 16 runs / 8 datasets, logloss or RMSE ↓):**
+
+| Dataset ($n$ partitions) | XGBoost *(unadapted)* | TabJEPA *(unadapted)* | `align_only` *(ablation)* | **`adapt()` full *(JEPA + align)*** | Full vs. XGBoost | Full vs. Unadapted | JEPA Predictor Lift *(Full vs. `align_only`)* |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `superconductivity` ($n=1$) | `33.5931` | `16.6475` | **`14.7856`** | `15.7021` | **-53.3%** | **-5.7%** | `+6.2%` |
+| `california` ($n=3$) | `1.3491` | `1.1817` | `0.6850` | **`0.6843`** | **-49.3%** | **-42.1%** | **-0.1%** |
+| `taiwanese-bankruptcy` *(unseen, $n=3$)* | `0.1034` | `0.0855` | **`0.0853`** | `0.0859` | **-17.0%** | `+0.5%` | `+0.6%` |
+| `helena` ($n=1$) | `3.2445` | `3.6955` | `2.8937` | **`2.7249`** | **-16.0%** | **-26.3%** | **-5.8%** |
+| `jannis` ($n=1$) | `0.8761` | `1.4004` | `0.7515` | **`0.7429`** | **-15.2%** | **-47.0%** | **-1.2%** |
+| `higgs` ($n=1$) | `0.6688` | `0.6942` | `0.6109` | **`0.6028`** | **-9.9%** | **-13.2%** | **-1.3%** |
+| `heloc` *(unseen, $n=3$)* | `0.5797` | `0.5862` | `0.5545` | **`0.5536`** | **-4.5%** | **-5.6%** | **-0.2%** |
+| `polish-bankruptcy` ($n=3$) | `0.1838` | `0.4316` | **`0.1808`** | `0.1812` | **-1.4%** | **-58.0%** | `+0.2%` |
+
+- **Scoreboard:** `adapt()` beats unadapted XGBoost on **15/16 runs (8/8 datasets by mean)** and unadapted TabJEPA on **14/16 runs**.
+- **Honest ablation:** Moment alignment (`align_only`) drives most of the scale/offset recovery, while the frozen **JEPA predictor adds further gains on 5/8 datasets** (`helena -5.8%`, `higgs -1.3%`, `jannis -1.2%`, `heloc -0.2%`, `california -0.1%`).
+- **Important applicability boundary:** On **natural geographic extrapolation** (`california` trained on North, tested on South where latitude legitimately alters $P(y \mid x)$), `adapt()` worsens RMSE (`0.5122 → 0.6078`). Use `adapt()` specifically for **measurement/calibration/sensor drift** (opt-in, reversible via `reset_adaptation()` or `inplace=False`), and pair it with pure-encoder readouts (`joint_jepa`, `masked_tabm_gentle`, `lp_ft_tabm`, `frozen_tabm`).
+
+### 2. True Joint Semi-Supervised Co-Training (`readout="joint_jepa" | "joint_jepa_skip" | "joint_jepa_auto"`)
+
+Instead of pretraining once and risking fine-tuning forgetting (or discarding $y$-relevant directions during pure JEPA pretraining, `arXiv:2612.26987`), `joint_jepa` keeps the **real `TabularJEPAPredictor` Transformer, EMA target encoder, and `SIGReg`/`SADL` live** during supervised training — continuously drawing unlabeled batches from `X_unlabeled` (both in `.fit()` and `.fit_head(..., X_unlabeled=...)`) and keeping the encoder and predictor synchronized for OOD and TTA.
+
+- **Semi-supervised few-label regime (`500` labeled rows — `1,000` on 100-class Helena — + all remaining train rows as `X_unlabeled`, 14 runs / 8 datasets):** `joint_jepa_auto` beats **XGBoost on 9/14 clean and 13/14 at 40% missing**, beats the strict **`pretrain_epochs=0` (`no_jepa`) control on 11/14 clean and 9/14 missing**, and beats **`v0.3` (`masked_auto`) on 8/14 clean and 9/14 missing** (on unseen `taiwanese-bankruptcy`: pure `joint_jepa` reaches `0.0892` vs. `0.0923` `v0.3`, `0.0945` `no_jepa`, and `0.0932` XGBoost).
+- **100% labels:** `joint_jepa` beats `v0.3` `masked_tabm_gentle` on 4/7 clean and 5/7 missing datasets while synchronizing the predictor for `adapt()`, though `masked_tabm_gentle` (`enc_lr=5e-5`) retains a ~0.7–1.0% edge on `helena` and `jannis`.
+
+### 3. Non-BN Regularization Hardening (`use_no_dropout_reg=True`, default) & `representation_health()`
+
+Motivated by the non-BatchNorm `.train()` vs. `.eval()` dropout capacity illusion documented in [`zju3dv/SADL#16`](https://github.com/zju3dv/SADL/issues/16) and [`thahoa04/streamsadl`](https://github.com/thahoa04/streamsadl):
+- **`use_no_dropout_reg=True` (now default):** Disables `Dropout` and `MultiheadAttention.dropout` during the unmasked `SADL`/`SIGReg` pass with **0% runtime overhead**. Across **16 paired runs / 8 datasets**: wins **10/16** clean loss, **11/16** at 40% missing, and **12/16** wins/ties on zero-label OOD ColSwap (`taiwanese +0.94 pp`, `higgs +1.02 pp`, `adult +0.85 pp`), with `0.0%` dead dims.
+- **`SADLRegularizer` numerical hardening:** Detaches `scale_h` / `scale_z` and normalizes covariance scale before Cholesky.
+- **`model.representation_health(X)`:** Reports `dead_dims_pct`, `mean_dim_std`, `rankme`, and amplitude-gated `gated_rankme` (catching silent micro-amplitude collapse that fools raw scale-invariant `RankMe`).
+
+### 4. Correlation-Block Feature Masking (`mask_strategy="corr_block"`, opt-in) & High-Cardinality OOF Target Encoding
+
+- **`mask_strategy="corr_block"` (opt-in):** Groups collinear numerical columns via unsupervised hierarchical clustering ($1 - |R|$) so correlated twins are masked together during JEPA pretraining. Improves mean clean loss on **3/4 wide tables ($D \ge 50$)** (`jannis -0.97%`, unseen `taiwanese-bankruptcy -0.83%`, `superconductivity -0.59%`), but hurts narrow tables ($D \le 28$) and reduces zero-label OOD ColSwap (`-6` to `-14 pp`), so it remains opt-in rather than default.
+- **High-cardinality categorical encoding (`> 128` categories, automatic during `fit`):** `TabularPreprocessor` now appends leak-free 5-fold out-of-fold empirical-Bayes smoothed target encoding alongside category frequency (pure NumPy lookup tables serialized in `.tjepa`, with dedicated missing and unseen-category prior buckets). Reduces loss on `amazon-access` by **`-7.1%` clean / `-6.6%` missing**, `marketing-campaign` `-1.2%`, and `diabetes130` `-0.3%`, with zero regressions.
+
+---
+
+## Missing-Aware Readouts (added in `v0.3.0`)
 
 Two new readouts for tables that may arrive with missing cells. Both are opt-in: **`readout="auto"` is unchanged, so upgrading alone does not change your results.**
 
@@ -167,7 +226,7 @@ Two new readouts for tables that may arrive with missing cells. Both are opt-in:
 - **Alone (`masked_auto`, no XGBoost):** wins on 5/8 with complete data (loses on Adult, `+1.4%`) and on 5/8 with missing cells (ties on Adult, Bank Marketing and California).
 - **Cost:** two fine-tuning runs plus one XGBoost. On Adult (one GPU), `masked_auto` took 133 s and `auto` 129 s; the XGBoost added about 3 s.
 
-*Limits:* these are the same tables used to design the readouts, only split differently. Missing cells are removed at random, which real data rarely matches. In regression, conformal intervals cover about 76% instead of 90% when 40% of the cells are missing (measured on `masked_tabm`). We have not compared against TabPFN or CatBoost. Method, full tables and negative results: [`experiments/`](https://github.com/hectormh88/tabjepa/tree/main/experiments) (report in Spanish).
+*Limits:* these are the same tables used to design the readouts, only split differently. Missing cells are removed at random, which real data rarely matches. In regression, conformal intervals cover about 76% instead of 90% when 40% of the cells are missing (measured on `masked_tabm`).
 
 ---
 
@@ -212,12 +271,13 @@ All numbers below were produced directly by running `tabjepa v0.2.0` (`preset="a
 
 If you expect missing cells at inference, use `readout="masked_blend"`, or an XGBoost trained on the data plus several copies with different missing cells, which tied with it on 2 of 8 datasets. `readout="auto"` only helps when the missingness is unexpected and retraining is not possible.
 
-### Honest Trade-Offs: When to Use `tabjepa` vs. XGBoost / LightGBM
+### Honest Trade-Offs: When to Use `tabjepa` vs. GBDTs & Tabular Foundation Models
 
 | Scenario | Recommended Tool | Why |
 |---|---|---|
-| Medium-to-large tables, multiclass/dense manifolds, regression with uncertainty/quantiles, unlabeled data (`X_unlabeled`), multi-task reuse, noisy inference data, missing values at inference (`masked_blend`), OOD monitoring, or tabular retrieval | **`tabjepa`** | `masked_blend` beats a tuned XGBoost on 7/8 datasets with complete data and 6/8 with 40% missing cells, while natively providing calibrated uncertainty, conformal intervals/sets, zero-label OOD, and sparse retrieval. |
-| Ultra-fast CPU-only training (< 2s) or tiny clean tables (`N < 1,000`, zero missingness, no unlabeled data, no OOD/uncertainty needs) | **XGBoost / LightGBM** | GBDTs train in ~0.2–2s on CPU with minimal overhead when self-supervised representation learning and GPU acceleration aren't needed. |
+| Large/wide numeric tables, unlabeled rows (`X_unlabeled` + `joint_jepa`), calibration/sensor drift with zero shifted labels (`adapt()`), zero-label OOD monitoring (`JEPA-Loc`), multi-task pretraining reuse, missing values at inference (`masked_blend`), calibrated uncertainty/conformal sets, or tabular retrieval (`S²-JEPA`) | **`tabjepa`** | Provides native self-supervised capabilities (TTA, OOD, semi-supervised co-training, sparse retrieval) that GBDTs lack, beats unadapted XGBoost on 15/16 calibration-drift runs, and with `masked_blend` beats tuned XGBoost on 7/8 clean and 6/8 missing benchmarks. |
+| Small-to-medium static i.i.d. tables (`N <= 30,000`) where pure supervised accuracy is the only goal and a large foundation model fits your latency/licensing budget | **Kumo Tabular / TabPFN-3.5** | Pretrained on millions of synthetic tables; in our own 18–19 dataset comparisons, foundation models outperform single-table scratch training on static small/medium i.i.d. datasets. |
+| Ultra-fast CPU-only training (< 2s) or tiny clean tables (`N < 1,000`, zero missingness, no unlabeled data, no drift/OOD/uncertainty needs) | **XGBoost / LightGBM / CatBoost** | GBDTs train in ~0.2–2s on CPU with minimal overhead when self-supervised representation learning and GPU acceleration aren't needed. |
 
 ---
 
@@ -232,6 +292,8 @@ If you expect missing cells at inference, use `readout="masked_blend"`, or an XG
 * **HL-Gauss:** Imani & White (ICML 2018); Farebrother et al., *"Stop Regressing: Training Value Functions via Classification for Scalable Deep RL"* (ICML 2024, [arXiv:2403.03950](https://arxiv.org/abs/2403.03950)).
 * **Var-T-JEPA:** Gögl et al., *"Var-JEPA: A Variational Formulation of the Joint-Embedding Predictive Architecture"* (ICML 2026, [arXiv:2603.20111](https://arxiv.org/abs/2603.20111)).
 * **SADL:** Sun et al., *"SADL: On the Demand-Supply Geometry of Representation Collapse"* ([arXiv:2611.21596](https://arxiv.org/abs/2611.21596), [`zju3dv/SADL`](https://github.com/zju3dv/SADL), MIT).
+* **StreamSADL & Non-BN Diagnostics (`SADL#16`):** [`thahoa04/streamsadl`](https://github.com/thahoa04/streamsadl) (MIT) & discussion on [`zju3dv/SADL#16`](https://github.com/zju3dv/SADL/issues/16) — `no_dropout` regularizer pass, detached ridge scale normalization, and amplitude-gated `RankMe` guard.
+* **I-JEPA:** Assran et al., *"Self-Supervised Learning from Images with a Joint-Embedding Predictive Architecture"* (CVPR 2023, [arXiv:2301.08243](https://arxiv.org/abs/2301.08243)) — multi-block semantic masking inspiration for `mask_strategy="corr_block"`.
 * **360°-JEPA:** Zhang et al., *"360°-JEPA: Latent Prediction Is All You Need"* ([arXiv:2612.22573](https://arxiv.org/abs/2612.22573), [`DeepCybo-PhysAI/360-JEPA`](https://github.com/DeepCybo-PhysAI/360-JEPA), MIT).
 * **T-JEPA + SADL Benchmark:** [`hectormh88/t-jepa-sadl-benchmark`](https://github.com/hectormh88/t-jepa-sadl-benchmark) (Apache-2.0).
 * **CARE:** Kappiyath, Zhu, Yin, *"Mitigating Feature Suppression in JEPA through Temporal Discrimination and Difficulty Prediction"* ([arXiv:2612.16728](https://arxiv.org/abs/2612.16728)).
