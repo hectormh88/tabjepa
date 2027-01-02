@@ -5,6 +5,27 @@ All notable changes to `tabjepa` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2027-01-02
+
+### Added
+- **3D Set & Sequence / 1-to-Many Hierarchical Tabular JEPA (`TabJEPASetRegressor`, `TabJEPASetClassifier`, `BaseTabJEPASet`, `prepare_relational_set`):**
+  - Core-only PyTorch implementation (**zero new dependencies** beyond `torch`, `numpy`, `scipy`, `scikit-learn`) validated across **~150 multi-seed GPU runs** spanning 6 datasets (**3 Unordered Sets**: `BlendVisco-Set`, real `CheMixHub Miscible Solvents`, real `CheMixHub ILThermo Viscosity`; **3 Ordered Sequences**: `BlendVisco-Seq`, real Stanford `RelBench rel-f1`, real `NASA C-MAPSS FD002+004` multi-regime turbofans), decisively beating tuned flattened `XGBoost` and `LightGBM` on **5/6 datasets and tying on `RelBench rel-f1`** (`−67.7%` on `BlendVisco-Set`, `−56.0%` on `BlendVisco-Seq`, `−33.4%` on NASA C-MAPSS, `−32.6%` on CheMixHub Miscible, `−4.0%` RMSE / `−16.4%` MAE on ILThermo) and by `−41%` to `−69%` when extrapolating to unseen larger lot/component counts ($L_{\text{test}} > L_{\text{train}}$).
+  - **Flexible 3D & Relational Input Ergonomics:** Accepts ragged Python lists of `(L_i, D_c)` arrays/DataFrames, padded 3D `(N, L_max, D_c)` arrays + `child_mask`, dict bundles, or 1-to-many pandas parent-child DataFrames via `prepare_relational_set(parent_df, child_df, group_col, order_col=..., weight_col=...)`. Supports mixed numeric/categorical columns and partial `NaN`s in both parent and child tables.
+  - **Unified Dual-Regime Architecture (`ordered=False` vs. `ordered=True`):**
+    - `ordered=False` (default): strictly permutation-invariant Set JEPA (`max |Δ pred| < 2e-5`) with magnitude-preserving per-lot PLE + nonlinear `LotTokenizer`, `LayerScale=0.05` DeepSets prior, per-head learnable log-weight attention bias (`β_h · log(w_j · L_i)`), and length-extrapolation-safe `PNA` readout (`[mean, std, max, min, wmean]`) + `TabMHead`.
+    - `ordered=True`: length-extrapolating continuous Fourier positional/recency encoding + unidirectional causal GRU (`LayerScale=0.50`) + `h_last` readout.
+    - Opt-in `use_summary_skip=True` (`LightRDL` hybrid summary skip) for noisy relational or globally-coupled tables (`RelBench`, `ILThermo`).
+  - **Live From-Scratch 3D JEPA Co-Training (`ssl_epochs=0`) & 30% Missing Lot-Sensor Resilience:**
+    - Combines unrecoverable 65% contiguous block-feature masking (masked-only loss), permutation-invariant subset / contiguous prefix→future + Delta-Latent prediction (`MTS-JEPA`), `SIGReg` inside `no_dropout`, and a lightweight masked-cell auxiliary value head (`aux_recon_weight=0.50`) supporting `X_unlabeled`.
+    - Automatically applies zero-shot 1-step contextual JEPA+Aux imputation on unexpected test-time child `NaN`s (`−18%` to `−21%` vs. supervised Transformer collapse), and supports `missing_robust=True` (`ModDrop`) — beating fair masked-trained 5× XGBoost by `−15.4%` (`BlendVisco-Set`) and `−18.0%` (`NASA C-MAPSS`, beating even clean-sensor XGBoost with 30% dead sensors).
+  - **Universal Zero-Label Hybrid Batch & Per-Lot OOD (`enable_ood=True` / `fit_ood()` / `ood_score(..., return_lot_scores=True)`):**
+    - Dedicated untouched Pure-SSL snapshot fusing Contextual JEPA Surprise (block-masked intra-lot + leave-one-lot-out cross-lot + contiguous future forecasting) with `SIGReg` Latent Mahalanobis — achieving `0.898` mean Batch AUROC across Marginal Single-Lot (`0.973`, `97.9%` Top-1 faulty-lot localization), Contextual Cross-Lot Mismatch (`0.731–0.752` where every lot individually is 100% ID and per-lot Mahalanobis is random `0.48`), and Sequential Order Violation (`0.990`).
+  - **Uncertainty, Conformal, Health & Serialization:** Full support for `predict(return_std=True)`, `predict_uncertainty()`, `predict_interval()`, `predict_set()`, Temperature Scaling, `encode()`, `representation_health()` (`0.0%` dead dims), `explain_config()`, `sklearn.base.clone()`, and single-file `.tjepa` serialization (`format_version=6`).
+  - Added 8 comprehensive CPU-only unit tests (`tests/test_set_jepa_v06.py`, 73 tests total), runnable demo `examples/set_sequence_demo.py`, and benchmark figure `docs/figures/tabjepa_set_sequence_benchmark.png`.
+
+### Unchanged
+- All 2D tabular (`TabJEPAClassifier`, `TabJEPARegressor`), multimodal (`TabJEPAMultimodal*`), core dependencies, and `v0.1`–`v0.5` `.tjepa` checkpoint loading remain 100% backwards-compatible.
+
 ## [0.5.0] - 2027-01-01
 
 ### Added

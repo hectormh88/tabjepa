@@ -4,14 +4,18 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tabjepa"
-version = "0.5.0"
-description = "Self-supervised Tabular and Multimodal Vision-Tabular Joint-Embedding Predictive Architecture (TabJEPA) with XGBoost-style API, semi-supervised co-training, unsupervised test-time adaptation, zero-label OOD detection, conformal uncertainty, and self-sparsifying retrieval codes."
+version = "0.6.0"
+description = "Self-supervised Tabular, 3D Set/Sequence (1-to-Many), and Multimodal Vision-Tabular Joint-Embedding Predictive Architecture (TabJEPA) with an XGBoost/scikit-learn API, semi-supervised co-training, unsupervised test-time adaptation, zero-label batch/lot OOD detection, conformal uncertainty, and self-sparsifying retrieval codes."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 authors = [{ name = "Héctor Martínez" }]
 requires-python = ">=3.10"
 keywords = [
     "tabular",
+    "set-transformer",
+    "hierarchical-tabular",
+    "relational-deep-learning",
+    "multi-instance-learning",
     "multimodal",
     "vision",
     "deep-learning",

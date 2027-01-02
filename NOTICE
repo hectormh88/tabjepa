@@ -151,6 +151,54 @@ upon the following open-source projects, benchmarks, and scientific papers:
       Improved Semantic Understanding, Localization, and Dense Features"
       (arXiv:2502.14786)
 
+32. Deep Sets (Permutation-Invariant Set Architectures)
+    Zaheer, Kottur, Ravanbakhsh, Poczos, Salakhutdinov, Smola,
+    "Deep Sets" (NeurIPS 2017, arXiv:1703.06114)
+
+33. Set Transformer (Attention-Based Set Modeling)
+    Lee, Lee, Kim, Kosiorek, Choi, Teh, "Set Transformer: A Framework for
+    Attention-based Permutation-Invariant Neural Networks"
+    (ICML 2019, arXiv:1810.00825)
+
+34. PNA (Principal Neighbourhood Aggregation)
+    Corso, Cavalleri, Beaini, Liò, Veličković, "Principal Neighbourhood
+    Aggregation for Graph Nets" (NeurIPS 2020, arXiv:2004.05718)
+
+35. LayerScale (Zero/Small-Init Residual Gating for Transformers)
+    Touvron, Cord, Sablayrolles, Synnaeve, Jégou, "Going Deeper with Image
+    Transformers" (ICCV 2021, arXiv:2103.17239)
+
+36. CheMixHub (Chemical Mixture Property Prediction Benchmark & Scaled PNA)
+    Rajaonson, Rajabi Kochi, Mejia Mendoza, Moosavi, Sanchez-Lengeling et al.,
+    "CheMixHub: Datasets and Benchmarks for Chemical Mixture Property Prediction"
+    (NeurIPS 2025, https://github.com/chemcognition-lab/chemixhub)
+
+37. RelBench (Relational Deep Learning Benchmark)
+    Robinson, Ranjan, Hu, Huang, Han, Dobles, Fey, Lenssen, Yuan, Zhang, He,
+    Leskovec, "RelBench: A Benchmark for Deep Learning on Relational Databases"
+    (NeurIPS 2024, https://github.com/snap-stanford/relbench)
+
+38. LightRDL (Hybrid Summary Context + Relational Deep Learning)
+    Lachi et al., "Boosting Relational Deep Learning with Pretrained Tabular
+    Models" (arXiv:2504.04934)
+
+39. MTS-JEPA & JEPA-HITS (Multi-Resolution & Industrial Sequential JEPA)
+    "MTS-JEPA: Multi-Resolution Joint-Embedding Predictive Architecture for
+    Time-Series Anomaly Prediction" (ICML 2026);
+    "Cross-Domain Joint-Embedding Pretraining for Heterogeneous Industrial
+    Time Series (JEPA-HITS)" (2026)
+
+40. Measurement-Theoretic Analysis of JEPA Block Masking
+    Xie & Alanwar, "JEPA Learns What the Mask Leaves Unrecoverable" (2026)
+
+41. Tabular JEPA Value-Objective Trade-Off Analysis
+    Jeon, Cho, Suh, "A JEPA Recipe for Tabular Foundation Models"
+    (arXiv:2609.25541)
+
+42. NASA C-MAPSS Turbofan Engine Degradation Benchmark
+    Saxena, Goebel, Simon, Eklund, "Damage Propagation Modeling for Aircraft
+    Engine Run-to-Failure Simulation" (PHM 2008)
+
 Development Transparency:
 Parts of the engineering, benchmarking, and test suite for tabjepa were
 developed with assistance from Gemini 4 Neon via Google Antigravity and
